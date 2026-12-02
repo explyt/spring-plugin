@@ -7,6 +7,7 @@ package com.explyt.spring.core.service
 
 import com.explyt.spring.core.SpringCoreClasses
 import com.explyt.spring.core.tracker.ModificationTrackerManager
+import com.explyt.spring.core.util.SpringCoreUtil
 import com.explyt.spring.core.util.SpringCoreUtil.getQualifierAnnotation
 import com.explyt.util.ExplytPsiUtil.isMetaAnnotatedBy
 import com.explyt.util.ExplytPsiUtil.isTestFiles
@@ -15,6 +16,7 @@ import com.intellij.openapi.module.ModuleUtilCore
 import com.intellij.openapi.progress.ProgressManager
 import com.intellij.openapi.roots.ProjectRootModificationTracker
 import com.intellij.psi.*
+import com.intellij.psi.search.searches.ClassInheritorsSearch
 import com.intellij.psi.util.CachedValueProvider
 import com.intellij.psi.util.CachedValuesManager
 import com.intellij.psi.util.MethodSignatureUtil
@@ -33,15 +35,19 @@ internal object InheritedAutowired {
     fun declaration(variable: PsiVariable): PsiMember? {
         val member = when (variable) {
             is PsiField -> variable
-            is PsiParameter -> (variable.declarationScope as? PsiMethod)?.takeUnless {
-                it.isConstructor || it.hasModifierProperty(PsiModifier.ABSTRACT)
-            }
+            is PsiParameter -> variable.declarationScope as? PsiMethod
             else -> null
-        } ?: return null
-        return member.takeIf {
-            !it.hasModifierProperty(PsiModifier.STATIC) && it.isMetaAnnotatedBy(SpringCoreClasses.AUTOWIRED)
         }
+        return member?.takeIf(::isInjectionMember)
     }
+
+    fun declaresInjectionMembers(owner: PsiClass): Boolean =
+        (owner.fields.asSequence() + owner.methods.asSequence()).any(::isInjectionMember)
+
+    private fun isInjectionMember(member: PsiMember): Boolean =
+        (member !is PsiMethod || !member.isConstructor && !member.hasModifierProperty(PsiModifier.ABSTRACT))
+                && !member.hasModifierProperty(PsiModifier.STATIC)
+                && member.isMetaAnnotatedBy(SpringCoreClasses.AUTOWIRED)
 
     fun usesOwnerTypeParameter(variable: PsiVariable, declaration: PsiMember): Boolean {
         val owner = declaration.containingClass ?: return false
@@ -79,12 +85,32 @@ internal object InheritedAutowired {
 
     private fun contexts(module: Module, owner: PsiClass): Sequence<Pair<Module, ConcreteBean>> {
         if (owner.hasModifierProperty(PsiModifier.FINAL)) return emptySequence()
+        val subclassModules = subclassModules(owner)
+        if (subclassModules.isEmpty()) return emptySequence()
         return consumingModules(module).asSequence()
+            .filter { it in subclassModules && SpringCoreUtil.isSpringModule(it) }
             .flatMap { consumer ->
                 ProgressManager.checkCanceled()
                 concreteBeans(consumer)[owner].orEmpty().asSequence().map { consumer to it }
             }
     }
+
+    private fun subclassModules(owner: PsiClass): Set<Module> =
+        CachedValuesManager.getCachedValue(owner) {
+            val ownerModule = ModuleUtilCore.findModuleForPsiElement(owner)
+            val modules = ownerModule?.let { scopeModule ->
+                ClassInheritorsSearch.search(owner, scopeModule.moduleWithDependentsScope.uniteWith(scopeModule.moduleTestsWithDependentsScope), true)
+                    .asSequence()
+                    .filter { !it.isInterface && !it.hasModifierProperty(PsiModifier.ABSTRACT) }
+                    .mapNotNull { ModuleUtilCore.findModuleForPsiElement(it) }
+                    .flatMapTo(HashSet()) { ModuleUtilCore.getAllDependentModules(it) + it }
+            }.orEmpty()
+            CachedValueProvider.Result(
+                modules,
+                ModificationTrackerManager.getInstance(owner.project).getUastModelAndLibraryTracker(),
+                ProjectRootModificationTracker.getInstance(owner.project),
+            )
+        }
 
     private fun consumingModules(module: Module): Set<Module> =
         CachedValuesManager.getManager(module.project).getCachedValue(module) {
