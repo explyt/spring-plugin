@@ -151,6 +151,22 @@ class SpringSearchServiceFacade(private val project: Project) {
         findActiveBeans(module, byBeanName, language, byBeanPsiType, qualifier, psiElement)
             .map { it.psiMember }.distinct()
 
+    internal fun findStaticInjectionCandidates(
+        module: Module,
+        testSource: Boolean,
+        language: Language,
+        type: PsiType,
+        qualifier: PsiAnnotation?,
+    ): List<PsiBean> {
+        val active = if (testSource) springSearchService.getActiveBeansClassesWithTests(module)
+        else springSearchService.getActiveBeansClasses(module)
+        val beans = nativeSearchService.filterValidBeans(active)
+            .filter { testSource || !ExplytPsiUtil.isTestFiles(it.psiMember) }
+        return nativeSearchService.findActiveBeans(
+            beans, "", language, type, qualifier, module, selectSingleCandidate = false
+        ).filter { testSource || !ExplytPsiUtil.isTestFiles(it.psiMember) }
+    }
+
     fun findActiveBeans(
         module: Module,
         byBeanName: String,

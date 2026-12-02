@@ -7,6 +7,8 @@ package com.explyt.spring.core.providers.kotlin
 
 import com.explyt.spring.core.SpringCoreClasses
 import com.explyt.spring.core.SpringIcons
+import com.explyt.spring.core.service.SpringSearchService
+import com.explyt.spring.test.util.SpringGutterTestUtil.getGutterTargetString
 import com.explyt.spring.test.ExplytKotlinLightTestCase
 import com.explyt.spring.test.TestLibrary
 import com.explyt.spring.test.util.SpringGutterTestUtil
@@ -15,6 +17,47 @@ import junit.framework.TestCase
 private const val TEST_DATA_PATH = "providers/linemarkers/beans"
 
 class SpringBeanLineMarkerProviderSimpleTest : ExplytKotlinLightTestCase() {
+    fun testInheritedAutowiredFieldNavigatesToDependencyBean() {
+        assertInheritedAutowiredFieldGutter(registerSubclass = true, listOf("inheritedDependency()"))
+    }
+
+    fun testInheritedAutowiredFieldWithoutRegisteredSubclassHasNoGutter() {
+        assertInheritedAutowiredFieldGutter(registerSubclass = false, emptyList())
+    }
+
+    private fun assertInheritedAutowiredFieldGutter(registerSubclass: Boolean, expectedTargets: List<String>) {
+        val subclassBean = if (registerSubclass) "@Bean fun concreteConsumer(): ConcreteConsumer = ConcreteConsumer()" else ""
+        myFixture.addFileToProject("example/Wiring.kt", """
+            package example
+            import org.springframework.context.annotation.Bean
+            import org.springframework.context.annotation.Configuration
+
+            class InheritedDependency
+            class ConcreteConsumer : AbstractConsumer()
+
+            @Configuration(proxyBeanMethods = false)
+            class Wiring {
+                @Bean fun inheritedDependency(): InheritedDependency = InheritedDependency()
+                $subclassBean
+            }
+        """.trimIndent())
+        myFixture.configureByText("AbstractConsumer.kt", """
+            package example
+            import org.springframework.beans.factory.annotation.Autowired
+
+            abstract class AbstractConsumer {
+                @field:Autowired lateinit var dependency: InheritedDependency
+            }
+        """.trimIndent())
+        val beans = SpringSearchService.getInstance(project).getAllBeanByNamesLight(module)
+        assertEquals("example.InheritedDependency", beans["inheritedDependency"]?.single()?.psiClass?.qualifiedName)
+        assertEquals(registerSubclass, beans.containsKey("concreteConsumer"))
+        myFixture.doHighlighting()
+        val gutters = myFixture.findAllGutters().filter { it.icon == SpringIcons.SpringBeanDependencies }
+        assertEquals(expectedTargets.size, gutters.size)
+        assertEquals(expectedTargets, getGutterTargetString(gutters).flatten())
+    }
+
     override fun getTestDataPath(): String = super.getTestDataPath() + TEST_DATA_PATH
 
     override val libraries: Array<TestLibrary> = arrayOf(
