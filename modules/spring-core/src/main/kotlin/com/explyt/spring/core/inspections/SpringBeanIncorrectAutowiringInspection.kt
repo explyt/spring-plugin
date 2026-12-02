@@ -10,6 +10,7 @@ import com.explyt.spring.core.JavaEeClasses
 import com.explyt.spring.core.SpringCoreBundle
 import com.explyt.spring.core.SpringCoreClasses
 import com.explyt.spring.core.inspections.quickfix.AddQualifierQuickFix
+import com.explyt.spring.core.service.InheritedAutowired
 import com.explyt.spring.core.service.PsiBean
 import com.explyt.spring.core.service.SpringBeanOwner
 import com.explyt.spring.core.service.SpringSearchService
@@ -34,6 +35,7 @@ import com.intellij.codeInspection.ProblemHighlightType
 import com.intellij.openapi.module.Module
 import com.intellij.openapi.module.ModuleUtilCore
 import com.intellij.openapi.progress.ProgressManager
+import com.intellij.openapi.roots.ProjectFileIndex
 import com.intellij.psi.*
 import com.intellij.psi.util.MethodSignatureUtil
 import com.intellij.util.applyIf
@@ -64,7 +66,16 @@ class SpringBeanIncorrectAutowiringInspection : SpringBaseUastLocalInspectionToo
         }
 
         val psiClass = field.containingClass ?: return emptyArray()
-        if (isBeanExist(module, psiClass)) {
+        val managed = isBeanExist(module, psiClass)
+        val declaration = InheritedAutowired.declaration(field)
+        if (declaration != null && !SpringSearchServiceFacade.isExternalProjectExist(module.project)) {
+            val generic = InheritedAutowired.usesOwnerTypeParameter(field, declaration)
+            if (generic || !managed) {
+                val bindings = InheritedAutowired.bindings(module, field, declaration)
+                if (generic || bindings.isNotEmpty()) return getInheritedProblem(field, declaration, bindings, manager, isOnTheFly)
+            }
+        }
+        if (managed) {
             return getProblemAutowired(module, field, manager, isOnTheFly)
         }
         return ProblemDescriptor.EMPTY_ARRAY
@@ -79,16 +90,36 @@ class SpringBeanIncorrectAutowiringInspection : SpringBaseUastLocalInspectionToo
 
         val aClass = uClass.javaPsi
         val module = ModuleUtilCore.findModuleForPsiElement(aClass) ?: return ProblemDescriptor.EMPTY_ARRAY
-        if (!SpringCoreUtil.isSpringBeanCandidateClass(aClass)) return ProblemDescriptor.EMPTY_ARRAY
+        val staticModel = !SpringSearchServiceFacade.isExternalProjectExist(module.project)
+        if (!SpringCoreUtil.isSpringBeanCandidateClass(aClass)) {
+            return if (staticModel && canInspectPrivateGenericBase(aClass)) {
+                checkPrivateGenericBase(aClass, module, manager, isOnTheFly)
+            } else ProblemDescriptor.EMPTY_ARRAY
+        }
 
         var problems = emptyArray<ProblemDescriptor>()
-        if (!isBeanExist(module, aClass)) {
+        val managed = isBeanExist(module, aClass)
+        val managedBySubclass = !managed && staticModel &&
+                (aClass.fields.asSequence() + aClass.methods.asSequence()).any {
+                    it.isMetaAnnotatedBy(SpringCoreClasses.AUTOWIRED) && !it.hasModifierProperty(PsiModifier.STATIC)
+                } && InheritedAutowired.hasManagedSubclass(module, aClass)
+        if (!managed && !managedBySubclass) {
             problems += getProblemByClassWithoutComponent(aClass, manager, isOnTheFly)
         } else {
-            problems += getProblemConstructors(aClass, module, manager, isOnTheFly)
+            if (managed) problems += getProblemConstructors(aClass, module, manager, isOnTheFly)
             for ((method, descriptorElement) in getAutowiredMethodsToInspect(aClass)) {
                 val params = method.parameterList.parameters
                 for (parameter in params.toList()) {
+                    val declaration = if (staticModel) InheritedAutowired.declaration(parameter) else null
+                    if (declaration != null) {
+                        val generic = InheritedAutowired.usesOwnerTypeParameter(parameter, declaration)
+                        if (generic && method.containingClass != aClass && isSourceDeclaration(method)) continue
+                        if (method.containingClass == aClass && (generic || managedBySubclass)) {
+                            val bindings = InheritedAutowired.bindings(module, parameter, declaration)
+                            problems += getInheritedProblem(parameter, declaration, bindings, manager, isOnTheFly)
+                            continue
+                        }
+                    }
                     problems += getProblemAutowired(module, parameter, manager, isOnTheFly, descriptorElement)
                 }
                 problems += getProblemByMethodWithoutParams(method, params, manager, isOnTheFly, descriptorElement)
@@ -96,6 +127,51 @@ class SpringBeanIncorrectAutowiringInspection : SpringBaseUastLocalInspectionToo
         }
 
         return problems
+    }
+
+    private fun canInspectPrivateGenericBase(owner: PsiClass): Boolean =
+        owner.isValid && owner.hasModifierProperty(PsiModifier.PRIVATE) &&
+                owner.qualifiedName != null && owner.typeParameters.isNotEmpty()
+
+    private fun checkPrivateGenericBase(
+        owner: PsiClass,
+        module: Module,
+        manager: InspectionManager,
+        isOnTheFly: Boolean,
+    ): Array<ProblemDescriptor> = owner.methods.asSequence()
+        .flatMap { it.parameterList.parameters.asSequence() }
+        .flatMap { parameter ->
+            val declaration = InheritedAutowired.declaration(parameter)
+            if (declaration == null || !InheritedAutowired.usesOwnerTypeParameter(parameter, declaration)) emptySequence()
+            else getInheritedProblem(
+                parameter, declaration, InheritedAutowired.bindings(module, parameter, declaration), manager, isOnTheFly
+            ).asSequence()
+        }.toList().toTypedArray()
+
+    private fun isSourceDeclaration(method: PsiMethod): Boolean {
+        val owner = method.containingClass ?: return false
+        if (!SpringCoreUtil.isSpringBeanCandidateClass(owner) && !canInspectPrivateGenericBase(owner)) return false
+        if (ModuleUtilCore.findModuleForPsiElement(owner) == null) return false
+        val file = method.navigationElement.containingFile?.virtualFile ?: return false
+        return ProjectFileIndex.getInstance(method.project).isInSourceContent(file)
+    }
+
+    private fun getInheritedProblem(
+        variable: PsiVariable,
+        declaration: PsiMember,
+        bindings: List<InheritedAutowired.Binding>,
+        manager: InspectionManager,
+        isOnTheFly: Boolean,
+    ): Array<ProblemDescriptor> {
+        val relevant = if (ExplytPsiUtil.isTestFiles(variable)) bindings else bindings.filterNot { it.testSource }
+        if (relevant.isEmpty() || declaration.isAutowiredByRequiredTrue() == false) return emptyArray()
+        if (relevant.any { it.type == null || it.type.isOptional || it.candidates(variable).isNotEmpty() }) return emptyArray()
+        val anchor = getIdentifyingElement(variable) ?: return emptyArray()
+        val types = relevant.mapNotNull { it.type?.presentableText }.toSortedSet().joinToString("', '")
+        return arrayOf(manager.createProblemDescriptor(
+            anchor, SpringCoreBundle.message("explyt.spring.inspection.bean.autowired.type.none", types),
+            isOnTheFly, emptyArray(), ProblemHighlightType.GENERIC_ERROR,
+        ))
     }
 
     private fun getAutowiredMethodsToInspect(aClass: PsiClass): List<AutowiredMethodToInspect> {

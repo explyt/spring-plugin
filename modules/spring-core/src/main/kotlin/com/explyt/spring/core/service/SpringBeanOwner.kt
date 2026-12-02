@@ -29,6 +29,9 @@ object SpringBeanOwner {
         return psiClass in owners.beanTypeHierarchy || psiClass.isSubtypeOfAny(owners.factoryReturnTypes)
     }
 
+    internal fun isInActiveBeanTypeHierarchy(module: Module, psiClass: PsiClass): Boolean =
+        psiClass in activeBeanOwners(module).beanTypeHierarchy
+
     fun PsiClass.isSpringTestClass(): Boolean = isMetaAnnotatedBy(TEST_CONTEXT_ANNOTATIONS)
 
     private fun PsiClass.isSubtypeOfAny(types: Set<PsiClass>): Boolean =

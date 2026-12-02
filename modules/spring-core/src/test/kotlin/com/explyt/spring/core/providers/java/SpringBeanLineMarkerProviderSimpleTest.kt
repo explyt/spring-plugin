@@ -7,6 +7,7 @@ package com.explyt.spring.core.providers.java
 
 import com.explyt.spring.core.SpringCoreClasses
 import com.explyt.spring.core.SpringIcons
+import com.explyt.spring.core.service.SpringSearchService
 import com.explyt.spring.test.ExplytJavaLightTestCase
 import com.explyt.spring.test.TestLibrary
 import com.explyt.spring.test.util.SpringGutterTestUtil.getAllBeanGuttersByIcon
@@ -43,6 +44,47 @@ class SpringBeanLineMarkerProviderSimpleTest : ExplytJavaLightTestCase() {
         TestCase.assertEquals(gutterTargetString.flatMap { gutter ->
             gutter.filter { it.contains("fooCOneBeanOneDependency", true) }
         }.size, 1)
+    }
+
+    fun testInheritedAutowiredFieldNavigatesToDependencyBean() {
+        assertInheritedAutowiredFieldGutter(registerSubclass = true, listOf("inheritedDependency()"))
+    }
+
+    fun testInheritedAutowiredFieldWithoutRegisteredSubclassHasNoGutter() {
+        assertInheritedAutowiredFieldGutter(registerSubclass = false, emptyList())
+    }
+
+    private fun assertInheritedAutowiredFieldGutter(registerSubclass: Boolean, expectedTargets: List<String>) {
+        val subclassBean = if (registerSubclass) "@Bean ConcreteConsumer concreteConsumer() { return new ConcreteConsumer(); }" else ""
+        myFixture.addFileToProject("example/Wiring.java", """
+            package example;
+            import org.springframework.context.annotation.Bean;
+            import org.springframework.context.annotation.Configuration;
+
+            class InheritedDependency {}
+            class ConcreteConsumer extends AbstractConsumer {}
+
+            @Configuration
+            class Wiring {
+                @Bean InheritedDependency inheritedDependency() { return new InheritedDependency(); }
+                $subclassBean
+            }
+        """.trimIndent())
+        myFixture.configureByText("AbstractConsumer.java", """
+            package example;
+            import org.springframework.beans.factory.annotation.Autowired;
+
+            abstract class AbstractConsumer {
+                @Autowired InheritedDependency dependency;
+            }
+        """.trimIndent())
+        val beans = SpringSearchService.getInstance(project).getAllBeanByNamesLight(module)
+        assertEquals("example.InheritedDependency", beans["inheritedDependency"]?.single()?.psiClass?.qualifiedName)
+        assertEquals(registerSubclass, beans.containsKey("concreteConsumer"))
+        myFixture.doHighlighting()
+        val gutters = myFixture.findAllGutters().filter { it.icon == SpringIcons.SpringBeanDependencies }
+        assertEquals(expectedTargets.size, gutters.size)
+        assertEquals(expectedTargets, getGutterTargetString(gutters).flatten())
     }
 
     fun testLineMarkerOneBeanOneDependency_toBean() {

@@ -308,7 +308,8 @@ class NativeSearchService(private val project: Project) {
         language: Language,
         sourcePsiType: PsiType?,
         qualifier: PsiAnnotation?,
-        moduleFindInSource: Module? = null
+        moduleFindInSource: Module? = null,
+        selectSingleCandidate: Boolean = true,
     ): List<PsiBean> {
         val beanPsiType = if (language == KotlinLanguage.INSTANCE)
             sourcePsiType?.beanPsiTypeKotlin else sourcePsiType?.beanPsiType
@@ -318,13 +319,16 @@ class NativeSearchService(private val project: Project) {
 
         val findBeansByType: List<PsiBean> = (if (sourcePsiType != null && beanPsiType != null) {
             findActiveBeanDeclarations(
-                allPsiBeans, isMultipleBean, sourcePsiType, beanPsiType, qualifier, beanNameFromQualifier
+                allPsiBeans, isMultipleBean, sourcePsiType, beanPsiType, qualifier, beanNameFromQualifier,
+                selectSingleCandidate
             ) + findInArray(beanPsiType, moduleFindInSource)
         } else {
             allPsiBeans.filter { it.filterByQualifier(qualifier, beanNameFromQualifier) }
         })
         val resultByType = findBeansByType.takeIf { it.isNotEmpty() }
             ?: findInStaticBeans(beanPsiClass, moduleFindInSource)
+
+        if (!selectSingleCandidate) return resultByType.filter { it.filterByQualifier(qualifier, beanNameFromQualifier) }
 
         if (resultByType.size == 1) {
             return resultByType
@@ -374,7 +378,8 @@ class NativeSearchService(private val project: Project) {
         sourcePsiType: PsiType,
         beanPsiType: PsiType,
         qualifier: PsiAnnotation?,
-        beanNameFromQualifier: String?
+        beanNameFromQualifier: String?,
+        selectSingleCandidate: Boolean,
     ): List<PsiBean> {
         val membersPsiBeans = allPsiBeans.filter { it.isMember() }
         val methodsPsiBeans = membersPsiBeans.mapNotNull { it.factoryMethod }
@@ -382,7 +387,7 @@ class NativeSearchService(private val project: Project) {
         val byExactMatch = methodsPsiBeans.filterByExactMatch(sourcePsiType).toSet()
         val byExactMatchRegistrar = registrarPsiBeans.filterByExactMatchRegistrar(sourcePsiType).toSet()
         var byTypeBeanMethods = byExactMatch + byExactMatchRegistrar
-        if (atomicIsMultipleBean.get() || byTypeBeanMethods.isEmpty()) {
+        if (atomicIsMultipleBean.get() || byTypeBeanMethods.isEmpty() || !selectSingleCandidate) {
             val psiMethods = methodsPsiBeans.filterByBeanPsiType(beanPsiType).toSet()
             val psiMethodsRegistrar = registrarPsiBeans.filterByBeanPsiTypeRegistrar(beanPsiType).toSet()
             byTypeBeanMethods = psiMethods + psiMethodsRegistrar
@@ -415,7 +420,7 @@ class NativeSearchService(private val project: Project) {
             return emptyList()
         }
 
-        if (aResultByTypeAndQualifier.size > 1 && !atomicIsMultipleBean.get()) {
+        if (selectSingleCandidate && aResultByTypeAndQualifier.size > 1 && !atomicIsMultipleBean.get()) {
             val byPrimary =
                 aResultByTypeAndQualifier.filter { it.psiMember.isMetaAnnotatedBy(SpringCoreClasses.PRIMARY) }
             if (byPrimary.isNotEmpty()) {
