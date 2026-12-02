@@ -8,14 +8,17 @@ package com.explyt.spring.core.providers.java
 import com.explyt.spring.core.SpringCoreClasses
 import com.explyt.spring.core.SpringIcons
 import com.explyt.spring.core.inspections.SpringBeanIncorrectAutowiringInspection
+import com.explyt.spring.core.service.SpringSearchService
 import com.explyt.spring.core.service.SpringSearchServiceFacade
 import com.explyt.spring.test.ExplytMultiModuleTestCase
 import com.explyt.spring.test.TestLibrary
 import com.explyt.spring.test.util.SpringGutterTestUtil.getGutterTargetsStrings
 import com.intellij.codeInspection.JavaSuppressionUtil
+import com.intellij.openapi.module.Module
 import com.intellij.openapi.module.ModuleUtilCore
 import com.intellij.openapi.roots.ModuleRootManager
 import com.intellij.openapi.roots.ModuleRootModificationUtil
+import com.intellij.openapi.roots.ProjectFileIndex
 import com.intellij.pom.java.LanguageLevel
 import com.intellij.psi.PsiClass
 import com.intellij.psi.PsiFile
@@ -38,6 +41,98 @@ class InheritedGenericAutowiringTest : ExplytMultiModuleTestCase() {
 
     fun testMissingFieldIsReportedOnlyAtItsDeclaration() =
         assertDiagnostics(addSources(FIELD), listOf("Base.java:fieldPort"))
+
+    fun testMissingDifferentFieldBindingsUsePluralDiagnostic() =
+        assertEquals(
+            listOf("Base.java:fieldPort" to "Autowire failed. No beans of types 'AlphaPort', 'BetaPort' found"),
+            diagnostics(addSources(FIELD)),
+        )
+
+    fun testAutowiredBaseConstructorStillRequiresRegisteredOwner() {
+        val files = addSources("@Autowired protected Base(Port port) {}",
+            middleBody = "protected Middle() { super(null); }")
+        assertEquals(
+            listOf("Base.java:Base" to "Must be defined in valid Spring bean (@Component|@Service|...)"),
+            diagnostics(files.take(1)),
+        )
+    }
+
+    fun testManagedGenericBeanWithoutSubclassesStillReportsMissingDependency() {
+        val holder = addFileToModule(module, "example/owned/Holder.java", """
+            package example.owned;
+            import ${SpringCoreClasses.AUTOWIRED};
+            import ${SpringCoreClasses.QUALIFIER};
+            import ${SpringCoreClasses.COMPONENT};
+            interface Port {}
+            @Component public class Holder<T extends Port> {
+                @Autowired @Qualifier("missing") T port;
+            }
+        """.trimIndent())
+        assertEquals(setOf("example.owned.Holder"), activeBeans(module).filter { it.startsWith("example.owned.") }.toSet())
+        assertDiagnostics(listOf(holder), listOf("Holder.java:port"), missingType = "T")
+    }
+
+    fun testOptionalInheritedFieldWithoutCandidatesHasNoDiagnostic() =
+        assertDiagnostics(addSources(FIELD.replace("@Autowired", "@Autowired(required = false)")), emptyList())
+
+    fun testOptionalInheritedPrivateSetterWithoutCandidatesHasNoDiagnostic() {
+        val file = addNestedBase(registeredPort = false, setter = SETTER.replace("@Autowired", "@Autowired(required = false)"))
+        assertDiagnostics(listOf(file), emptyList())
+    }
+
+    fun testTestSourceConsumerDoesNotReportMissingBeanOnProductionField() {
+        val shared = addSharedModule()
+        val base = addFileToModule(shared, "example/shared/Base.java", """
+            package example.shared;
+            import ${SpringCoreClasses.AUTOWIRED};
+            public abstract class Base<T> { $FIELD }
+        """.trimIndent())
+        val wiring = addTestSourceFileToModule(module, "example/testapp/TestWiring.java", """
+            package example.testapp;
+            import example.shared.Base;
+            import ${SpringCoreClasses.CONFIGURATION};
+            import ${SpringCoreClasses.BEAN};
+            import org.springframework.context.annotation.ComponentScan;
+            @Configuration(proxyBeanMethods = false)
+            @ComponentScan("example.testapp")
+            public class TestWiring {
+                public static class TestPort {}
+                public static class TestConsumer extends Base<TestPort> {}
+                @Bean TestConsumer testConsumer() { return new TestConsumer(); }
+            }
+        """.trimIndent())
+        val index = ProjectFileIndex.getInstance(project)
+        assertFalse(index.isInTestSourceContent(base.virtualFile))
+        assertTrue(index.isInTestSourceContent(wiring.virtualFile))
+        val service = SpringSearchService.getInstance(project)
+        val beans = service.getActiveBeansClassesWithTests(module)
+        val consumer = beans.single { it.psiClass.qualifiedName == "example.testapp.TestWiring.TestConsumer" }
+        assertEquals(wiring.virtualFile, consumer.psiMember.containingFile.virtualFile)
+        assertTrue(index.isInTestSourceContent(consumer.psiClass.containingFile.virtualFile))
+        assertFalse("Test port must be missing", beans.any { it.psiClass.qualifiedName == "example.testapp.TestWiring.TestPort" })
+        assertDiagnostics(listOf(base), emptyList())
+    }
+
+    fun testQualifiedInheritedFieldNavigatesOnlyToNamedCandidate() =
+        assertTargets(addQualifiedField("alpha"), listOf("alphaPort()"))
+
+    fun testUnmatchedQualifierOnInheritedFieldReportsMissingDependency() =
+        assertDiagnostics(addQualifiedField("missing"), listOf("Base.java:fieldPort"), missingTypes = listOf("AlphaPort", "BetaPort"))
+
+    fun testNonGenericInheritedFieldNavigatesToDownstreamBean() =
+        assertTargets(addNonGenericSources("@Autowired Foo foo;"), listOf("fooBean()"))
+
+    fun testNonGenericInheritedSetterNavigatesToDownstreamBean() =
+        assertTargets(addNonGenericSources("@Autowired public void setFoo(Foo foo) {}"), listOf("fooBean()"))
+
+    fun testNonGenericInheritedFieldStillNavigatesWithinSameModule() =
+        assertTargets(addNonGenericSources("@Autowired Foo foo;", sameModule = true), listOf("fooBean()"))
+
+    fun testMissingNonGenericInheritedFieldIsReportedAtBaseField() =
+        assertDiagnostics(addNonGenericSources("@Autowired Foo foo;", registerFoo = false), listOf("Base.java:foo"), missingType = "Foo")
+
+    fun testNonGenericInheritedFieldWithDownstreamBeanHasNoDiagnostic() =
+        assertDiagnostics(addNonGenericSources("@Autowired Foo foo;"), emptyList())
 
     fun testMissingPrivateSetterIsReportedOnlyAtItsDeclaration() =
         assertDiagnostics(addSources(SETTER), listOf("Base.java:setterPort"))
@@ -86,7 +181,7 @@ class InheritedGenericAutowiringTest : ExplytMultiModuleTestCase() {
         assertDiagnostics(listOf(file), emptyList())
     }
 
-    private fun addNestedBase(registeredPort: Boolean): PsiFile {
+    private fun addNestedBase(registeredPort: Boolean, setter: String = SETTER): PsiFile {
         val file = addFileToModule(module, "example/nested/Wiring.java", """
             package example.nested;
             import ${SpringCoreClasses.AUTOWIRED};
@@ -95,7 +190,7 @@ class InheritedGenericAutowiringTest : ExplytMultiModuleTestCase() {
             @Configuration(proxyBeanMethods = false)
             public class Wiring {
                 private abstract static class Base<T> {
-                    $SETTER
+                    $setter
                 }
                 public static class Consumer extends Base<NestedPort> {}
                 public static class NestedPort {}
@@ -110,19 +205,32 @@ class InheritedGenericAutowiringTest : ExplytMultiModuleTestCase() {
         return file
     }
 
-    private fun assertDiagnostics(files: List<PsiFile>, expected: List<String>, missingType: String? = null) {
+    private fun assertDiagnostics(
+        files: List<PsiFile>,
+        expected: List<String>,
+        missingType: String? = null,
+        missingTypes: List<String> = emptyList(),
+    ) {
+        val diagnostics = diagnostics(files)
+        assertEquals("Autowiring highlights: $diagnostics", expected, diagnostics.map { it.first })
+        for ((anchor, description) in diagnostics) {
+            val expectedMessage = when {
+                missingTypes.isNotEmpty() -> "No beans of types ${missingTypes.joinToString(", ") { "'$it'" }} found"
+                missingType != null -> "No beans of '$missingType'"
+                else -> "No beans"
+            }
+            assertTrue("Expected '$expectedMessage' at $anchor, got $description", description.orEmpty().contains(expectedMessage))
+        }
+    }
+
+    private fun diagnostics(files: List<PsiFile>): List<Pair<String, String?>> {
         myFixture.enableInspections(SpringBeanIncorrectAutowiringInspection::class.java)
-        val diagnostics = files.flatMap { file ->
+        return files.flatMap { file ->
             myFixture.configureFromExistingVirtualFile(file.virtualFile)
             myFixture.doHighlighting().filter { it.inspectionToolId == INSPECTION_ID }.map {
                 val anchor = file.text.substring(it.startOffset, it.endOffset)
                 "${file.name}:$anchor" to it.description
             }
-        }
-        assertEquals("Autowiring highlights: $diagnostics", expected, diagnostics.map { it.first })
-        for ((anchor, description) in diagnostics) {
-            val expectedMessage = missingType?.let { "No beans of '$it'" } ?: "No beans"
-            assertTrue("Expected '$expectedMessage' at $anchor, got $description", description.orEmpty().contains(expectedMessage))
         }
     }
 
@@ -140,11 +248,10 @@ class InheritedGenericAutowiringTest : ExplytMultiModuleTestCase() {
         beta: Boolean = false,
         registerConsumers: Boolean = true,
         consumerBody: (String) -> String = { "" },
+        middleBody: String = "",
+        competingAlpha: Boolean = false,
     ): List<PsiFile> {
-        val shared = addDependencyModule("shared")
-        val sdk = checkNotNull(ModuleRootManager.getInstance(module).sdk) { "The fixture must provide a registered Java SDK" }
-        ModuleRootModificationUtil.setModuleSdk(shared, sdk)
-        IndexingTestUtil.waitUntilIndexesAreReady(project)
+        val shared = addSharedModule()
         val base = addFileToModule(shared, "example/shared/Base.java", """
             package example.shared;
             import ${SpringCoreClasses.AUTOWIRED};
@@ -155,7 +262,7 @@ class InheritedGenericAutowiringTest : ExplytMultiModuleTestCase() {
         """.trimIndent())
         addFileToModule(shared, "example/shared/Middle.java", """
             package example.shared;
-            public abstract class Middle<U extends Base.Port> extends Base<U> {}
+            public abstract class Middle<U extends Base.Port> extends Base<U> { $middleBody }
         """.trimIndent())
 
         val consumers = listOf("Alpha", "Beta").map { name ->
@@ -176,7 +283,8 @@ class InheritedGenericAutowiringTest : ExplytMultiModuleTestCase() {
             class OtherPort implements Port {}
             @Configuration(proxyBeanMethods = false)
             public class Wiring {
-                ${if (alpha) "@Bean AlphaPort alphaPort() { return new AlphaPort(); }" else ""}
+                ${if (alpha) "@Bean${if (competingAlpha) "(\"alpha\")" else ""} AlphaPort alphaPort() { return new AlphaPort(); }" else ""}
+                ${if (competingAlpha) "@Bean AlphaPort otherAlphaPort() { return new AlphaPort(); }" else ""}
                 ${if (beta) "@Bean BetaPort betaPort() { return new BetaPort(); }" else ""}
                 @Bean OtherPort otherPort() { return new OtherPort(); }
             }
@@ -196,9 +304,66 @@ class InheritedGenericAutowiringTest : ExplytMultiModuleTestCase() {
         }
         val appBeansUnderTest = appBeans.filter { it.startsWith("example.app.") && it != "example.app.Wiring" }.toSet()
         assertEquals("Beans in the consuming module", expectedBeans, appBeansUnderTest)
+        if (competingAlpha) {
+            val names = service.getAllActiveBeans(module).filter { it.psiClass.qualifiedName == "example.app.AlphaPort" }
+                .map { it.psiMember.name }.sortedBy { it }
+            assertEquals(listOf("alphaPort", "otherAlphaPort"), names)
+        }
         val sharedBeans = service.getAllActiveBeans(shared).mapNotNull { it.psiClass.qualifiedName }
         assertTrue("The shared module must not see downstream beans: $sharedBeans", sharedBeans.none { it.startsWith("example.app.") })
         return listOf(base) + consumers
+    }
+
+    private fun addQualifiedField(qualifier: String): List<PsiFile> =
+        addSources("@${SpringCoreClasses.QUALIFIER}(\"$qualifier\") $FIELD", alpha = true, competingAlpha = true)
+
+    private fun addNonGenericSources(injection: String, sameModule: Boolean = false, registerFoo: Boolean = true): List<PsiFile> {
+        val ownerModule = if (sameModule) module else addSharedModule()
+        addFileToModule(ownerModule, "example/shared/Foo.java", "package example.shared; public class Foo {}")
+        val base = addFileToModule(ownerModule, "example/shared/Base.java", """
+            package example.shared;
+            import ${SpringCoreClasses.AUTOWIRED};
+            public abstract class Base { $injection }
+        """.trimIndent())
+        val consumer = addFileToModule(module, "example/app/Consumer.java", """
+            package example.app;
+            import example.shared.Base;
+            @${SpringCoreClasses.COMPONENT} public class Consumer extends Base {}
+        """.trimIndent())
+        if (registerFoo) {
+            addFileToModule(module, "example/app/Wiring.java", """
+                package example.app;
+                import example.shared.Foo;
+                @${SpringCoreClasses.CONFIGURATION}(proxyBeanMethods = false)
+                public class Wiring {
+                    @${SpringCoreClasses.BEAN} Foo fooBean() { return new Foo(); }
+                }
+            """.trimIndent())
+        }
+        assertEquals(ownerModule, ModuleUtilCore.findModuleForPsiElement(base))
+        assertEquals(module, ModuleUtilCore.findModuleForPsiElement(consumer))
+        val beans = activeBeans(module)
+        assertTrue("Consumer must be registered: $beans", "example.app.Consumer" in beans)
+        assertEquals(registerFoo, "example.shared.Foo" in beans)
+        val ownerBeans = activeBeans(ownerModule)
+        assertFalse("Base must not itself be registered: $ownerBeans", "example.shared.Base" in ownerBeans)
+        if (!sameModule) {
+            assertTrue(ownerModule in ModuleRootManager.getInstance(module).dependencies)
+            assertFalse(module in ModuleRootManager.getInstance(ownerModule).dependencies)
+            assertFalse("Downstream registrations must not be in the owner's scope: $ownerBeans", ownerBeans.any { it.startsWith("example.") })
+        }
+        return listOf(base, consumer)
+    }
+
+    private fun activeBeans(target: Module): List<String> = SpringSearchServiceFacade.getInstance(project)
+        .getAllActiveBeans(target).mapNotNull { it.psiClass.qualifiedName }
+
+    private fun addSharedModule(): Module {
+        val shared = addDependencyModule("shared")
+        val sdk = checkNotNull(ModuleRootManager.getInstance(module).sdk) { "The fixture must provide a registered Java SDK" }
+        ModuleRootModificationUtil.setModuleSdk(shared, sdk)
+        IndexingTestUtil.waitUntilIndexesAreReady(project)
+        return shared
     }
 
     private companion object {

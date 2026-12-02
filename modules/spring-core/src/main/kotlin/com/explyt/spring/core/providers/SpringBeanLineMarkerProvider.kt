@@ -9,7 +9,6 @@ import com.explyt.plugin.PluginIds
 import com.explyt.spring.core.*
 import com.explyt.spring.core.SpringCoreClasses.MOCK_BEANS_ANNOTATIONS
 import com.explyt.spring.core.service.InheritedAutowired
-import com.explyt.spring.core.service.SpringBeanOwner
 import com.explyt.spring.core.service.SpringSearchService
 import com.explyt.spring.core.service.SpringSearchServiceFacade
 import com.explyt.spring.core.service.SpringSearchUtils
@@ -226,8 +225,7 @@ class SpringBeanLineMarkerProvider : RelatedItemLineMarkerProvider() {
             if (uParent is UField) {
                 val psiField = uParent.javaPsi as? PsiField ?: return false
                 if (!springSearchService.isBeanCacheable(uParent.getContainingUClass())
-                    && !isInheritedAutowiredField(psiField)
-                    && !hasContextualAutowiredOwner(psiField)
+                    && inheritedAutowiredDeclaration(uParent) == null
                 ) return false
 
                 val isLombok = isLombokAnnotatedClassFieldExpression(psiField)
@@ -237,12 +235,11 @@ class SpringBeanLineMarkerProvider : RelatedItemLineMarkerProvider() {
             }
 
             if (uParent is UParameter) {
-                val parameter = uParent.javaPsi as? PsiParameter
-                val declaration = parameter?.let { contextualAutowiredDeclaration(it) } as? PsiMethod
+                val declaration = inheritedAutowiredDeclaration(uParent) as? PsiMethod
                 val owner = declaration?.containingClass
-                if (parameter != null && declaration != null && owner != null && InheritedAutowired.hasManagedSubclass(module, owner)) {
+                if (declaration != null && owner != null) {
                     return !owner.isMetaAnnotatedBy(SpringCoreClasses.CONFIGURATION_PROPERTIES)
-                            && !parameter.isMetaAnnotatedBy(SpringCoreClasses.VALUE)
+                            && (uParent.javaPsi as? PsiModifierListOwner)?.isMetaAnnotatedBy(SpringCoreClasses.VALUE) != true
                             && !dependsOnIncorrectBean(owner)
                             && InheritedAutowired.isUsedByManagedSubclass(module, declaration)
                 }
@@ -262,26 +259,14 @@ class SpringBeanLineMarkerProvider : RelatedItemLineMarkerProvider() {
             return false
         }
 
-        private fun isInheritedAutowiredField(field: PsiField): Boolean {
-            val owner = field.containingClass ?: return false
-            return !field.hasModifierProperty(PsiModifier.STATIC)
-                    && field.isMetaAnnotatedBy(SpringCoreClasses.AUTOWIRED)
-                    && !SpringSearchServiceFacade.isExternalProjectExist(module.project)
-                    && SpringBeanOwner.isInActiveBeanTypeHierarchy(module, owner)
-        }
-
-        private fun hasContextualAutowiredOwner(variable: PsiVariable): Boolean {
-            val declaration = contextualAutowiredDeclaration(variable) ?: return false
-            val owner = declaration.containingClass ?: return false
-            return InheritedAutowired.hasManagedSubclass(module, owner)
-        }
-
-        private fun contextualAutowiredDeclaration(variable: PsiVariable): PsiMember? {
+        private fun inheritedAutowiredDeclaration(uVariable: UVariable): PsiMember? {
+            if (SpringSearchServiceFacade.isExternalProjectExist(module.project)) return null
+            val variable = uVariable.javaPsi as? PsiVariable ?: return null
             val declaration = InheritedAutowired.declaration(variable) ?: return null
-            return declaration.takeIf {
-                InheritedAutowired.usesOwnerTypeParameter(variable, it) &&
-                        !SpringSearchServiceFacade.isExternalProjectExist(module.project)
-            }
+            val owner = declaration.containingClass ?: return null
+            val generic = InheritedAutowired.usesOwnerTypeParameter(variable, declaration)
+            if (!generic && springSearchService.isBeanCacheable(uVariable.getContainingUClass())) return null
+            return declaration.takeIf { InheritedAutowired.hasManagedSubclass(module, owner) }
         }
 
         private fun filterMethod(it: UMethod): Boolean {
@@ -295,13 +280,11 @@ class SpringBeanLineMarkerProvider : RelatedItemLineMarkerProvider() {
             StatisticService.getInstance().addActionUsage(StatisticActionId.GUTTER_BEAN_DECLARATION)
             val uField = element.toUElement()?.getParentOfType(UVariable::class.java) ?: return emptyList()
             val variable = uField.javaPsi as? PsiVariable
-            if (variable != null) {
-                val declaration = contextualAutowiredDeclaration(variable)
-                if (declaration != null) {
-                    return InheritedAutowired.bindings(module, variable, declaration).asSequence()
-                        .flatMap { it.candidates(variable) }
-                        .map { it.psiMember }.distinct().toList()
-                }
+            val declaration = inheritedAutowiredDeclaration(uField)
+            if (variable != null && declaration != null) {
+                return InheritedAutowired.bindings(module, variable, declaration).asSequence()
+                    .flatMap { it.candidates(variable) }
+                    .map { it.psiMember }.distinct().toList()
             }
             val beanPsiType = uField.type
             val beanName = uField.name ?: return emptyList()

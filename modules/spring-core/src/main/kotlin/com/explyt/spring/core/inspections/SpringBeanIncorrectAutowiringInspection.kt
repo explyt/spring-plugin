@@ -72,7 +72,7 @@ class SpringBeanIncorrectAutowiringInspection : SpringBaseUastLocalInspectionToo
             val generic = InheritedAutowired.usesOwnerTypeParameter(field, declaration)
             if (generic || !managed) {
                 val bindings = InheritedAutowired.bindings(module, field, declaration)
-                if (generic || bindings.isNotEmpty()) return getInheritedProblem(field, declaration, bindings, manager, isOnTheFly)
+                if (bindings.isNotEmpty()) return getInheritedProblem(field, declaration, bindings, manager, isOnTheFly)
             }
         }
         if (managed) {
@@ -100,9 +100,7 @@ class SpringBeanIncorrectAutowiringInspection : SpringBaseUastLocalInspectionToo
         var problems = emptyArray<ProblemDescriptor>()
         val managed = isBeanExist(module, aClass)
         val managedBySubclass = !managed && staticModel &&
-                (aClass.fields.asSequence() + aClass.methods.asSequence()).any {
-                    it.isMetaAnnotatedBy(SpringCoreClasses.AUTOWIRED) && !it.hasModifierProperty(PsiModifier.STATIC)
-                } && InheritedAutowired.hasManagedSubclass(module, aClass)
+                InheritedAutowired.declaresInjectionMembers(aClass) && InheritedAutowired.hasManagedSubclass(module, aClass)
         if (!managed && !managedBySubclass) {
             problems += getProblemByClassWithoutComponent(aClass, manager, isOnTheFly)
         } else {
@@ -116,8 +114,10 @@ class SpringBeanIncorrectAutowiringInspection : SpringBaseUastLocalInspectionToo
                         if (generic && method.containingClass != aClass && isSourceDeclaration(method)) continue
                         if (method.containingClass == aClass && (generic || managedBySubclass)) {
                             val bindings = InheritedAutowired.bindings(module, parameter, declaration)
-                            problems += getInheritedProblem(parameter, declaration, bindings, manager, isOnTheFly)
-                            continue
+                            if (bindings.isNotEmpty() || !managed) {
+                                problems += getInheritedProblem(parameter, declaration, bindings, manager, isOnTheFly)
+                                continue
+                            }
                         }
                     }
                     problems += getProblemAutowired(module, parameter, manager, isOnTheFly, descriptorElement)
@@ -167,9 +167,11 @@ class SpringBeanIncorrectAutowiringInspection : SpringBaseUastLocalInspectionToo
         if (relevant.isEmpty() || declaration.isAutowiredByRequiredTrue() == false) return emptyArray()
         if (relevant.any { it.type == null || it.type.isOptional || it.candidates(variable).isNotEmpty() }) return emptyArray()
         val anchor = getIdentifyingElement(variable) ?: return emptyArray()
-        val types = relevant.mapNotNull { it.type?.presentableText }.toSortedSet().joinToString("', '")
+        val types = relevant.mapNotNull { it.type?.presentableText }.toSortedSet()
+        val key = if (types.size > 1) "explyt.spring.inspection.bean.autowired.types.none"
+        else "explyt.spring.inspection.bean.autowired.type.none"
         return arrayOf(manager.createProblemDescriptor(
-            anchor, SpringCoreBundle.message("explyt.spring.inspection.bean.autowired.type.none", types),
+            anchor, SpringCoreBundle.message(key, types.joinToString("', '")),
             isOnTheFly, emptyArray(), ProblemHighlightType.GENERIC_ERROR,
         ))
     }
