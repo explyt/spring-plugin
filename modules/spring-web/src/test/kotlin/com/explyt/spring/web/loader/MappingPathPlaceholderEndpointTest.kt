@@ -9,6 +9,7 @@ import com.explyt.spring.core.properties.FoldedPropertyValue
 import com.explyt.spring.test.ExplytJavaLightTestCase
 import com.explyt.spring.test.TestLibrary
 import com.explyt.spring.web.providers.ControllerEndpointActionsLineMarkerProvider
+import com.explyt.spring.web.providers.ControllerRunLineMarkerProvider
 import com.explyt.spring.web.providers.EndpointIconGutterHandler
 import com.explyt.spring.web.providers.EndpointRunLineMarkerProvider
 import com.explyt.spring.web.providers.RunInSwaggerAction
@@ -33,6 +34,18 @@ class MappingPathPlaceholderEndpointTest : ExplytJavaLightTestCase() {
         TestLibrary.springContext_6_0_7,
         TestLibrary.springWeb_6_0_7,
     )
+
+    fun testControllerRunInSwaggerUsesTheResolvedPath() {
+        addConfiguration("application.yml", "app:\n  shortener-path: /l\n")
+        addController()
+        val controller = myFixture.findClass("com.example.RedirectController")
+
+        val action = ControllerRunLineMarkerProvider().getInfo(controller.nameIdentifier!!)?.actions
+            ?.filterIsInstance<RunInSwaggerAction>()?.single()
+            ?: error("Expected exactly one Run in Swagger action on RedirectController")
+
+        assertEquals(listOf("/l/{code}"), action.endpoints().map { it.path })
+    }
 
     fun testPathIsResolvedFromYaml() {
         addConfiguration("application.yml", "app:\n  shortener-path: /l\n")
