@@ -67,18 +67,12 @@ class SpringBeanIncorrectAutowiringInspection : SpringBaseUastLocalInspectionToo
 
         val psiClass = field.containingClass ?: return emptyArray()
         val managed = isBeanExist(module, psiClass)
-        val declaration = InheritedAutowired.declaration(field)
-        if (declaration != null && !SpringSearchServiceFacade.isExternalProjectExist(module.project)) {
-            val generic = InheritedAutowired.usesOwnerTypeParameter(field, declaration)
-            if (generic || !managed) {
-                val bindings = InheritedAutowired.bindings(module, field, declaration)
-                if (bindings.isNotEmpty()) return getInheritedProblem(field, declaration, bindings, manager, isOnTheFly)
-            }
+        val declaration = if (SpringSearchServiceFacade.isExternalProjectExist(module.project)) null
+        else InheritedAutowired.declaration(field)
+        if (declaration != null && (!managed || InheritedAutowired.usesOwnerTypeParameter(field, declaration))) {
+            getInheritedProblem(field, declaration, manager, isOnTheFly, module)?.let { return it }
         }
-        if (managed) {
-            return getProblemAutowired(module, field, manager, isOnTheFly)
-        }
-        return ProblemDescriptor.EMPTY_ARRAY
+        return if (managed) getProblemAutowired(module, field, manager, isOnTheFly) else ProblemDescriptor.EMPTY_ARRAY
     }
 
     override fun checkClass(
@@ -97,37 +91,58 @@ class SpringBeanIncorrectAutowiringInspection : SpringBaseUastLocalInspectionToo
             } else ProblemDescriptor.EMPTY_ARRAY
         }
 
-        var problems = emptyArray<ProblemDescriptor>()
-        val managed = isBeanExist(module, aClass)
-        val managedBySubclass = !managed && staticModel &&
+        if (isBeanExist(module, aClass)) return checkManagedClass(aClass, module, staticModel, manager, isOnTheFly)
+        val managedBySubclass = staticModel &&
                 InheritedAutowired.declaresInjectionMembers(aClass) && InheritedAutowired.hasManagedSubclass(module, aClass)
-        if (!managed && !managedBySubclass) {
-            problems += getProblemByClassWithoutComponent(aClass, manager, isOnTheFly)
-        } else {
-            if (managed) problems += getProblemConstructors(aClass, module, manager, isOnTheFly)
-            for ((method, descriptorElement) in getAutowiredMethodsToInspect(aClass)) {
-                val params = method.parameterList.parameters
-                for (parameter in params.toList()) {
-                    val declaration = if (staticModel) InheritedAutowired.declaration(parameter) else null
-                    if (declaration != null) {
-                        val generic = InheritedAutowired.usesOwnerTypeParameter(parameter, declaration)
-                        if (generic && method.containingClass != aClass && isSourceDeclaration(method)) continue
-                        if (method.containingClass == aClass && (generic || managedBySubclass)) {
-                            val bindings = InheritedAutowired.bindings(module, parameter, declaration)
-                            if (bindings.isNotEmpty() || !managed) {
-                                problems += getInheritedProblem(parameter, declaration, bindings, manager, isOnTheFly)
-                                continue
-                            }
-                        }
-                    }
-                    problems += getProblemAutowired(module, parameter, manager, isOnTheFly, descriptorElement)
-                }
-                problems += getProblemByMethodWithoutParams(method, params, manager, isOnTheFly, descriptorElement)
-            }
-        }
+        if (!managedBySubclass) return getProblemByClassWithoutComponent(aClass, manager, isOnTheFly)
+        return getProblemByClassWithoutComponent(aClass, manager, isOnTheFly) { it is PsiMethod && it.isConstructor } +
+                checkClassManagedBySubclass(aClass, manager, isOnTheFly)
+    }
 
+    private fun checkManagedClass(
+        aClass: PsiClass,
+        module: Module,
+        staticModel: Boolean,
+        manager: InspectionManager,
+        isOnTheFly: Boolean,
+    ): Array<ProblemDescriptor> {
+        var problems = getProblemConstructors(aClass, module, manager, isOnTheFly)
+        for ((method, descriptorElement) in getAutowiredMethodsToInspect(aClass)) {
+            val params = method.parameterList.parameters
+            for (parameter in params) {
+                val declaration = if (staticModel) InheritedAutowired.declaration(parameter) else null
+                if (declaration != null && InheritedAutowired.usesOwnerTypeParameter(parameter, declaration)) {
+                    if (method.containingClass != aClass && isSourceDeclaration(method)) continue
+                    if (method.containingClass == aClass) {
+                        getInheritedProblem(parameter, declaration, manager, isOnTheFly, module)?.let { problems += it; continue }
+                    }
+                }
+                problems += getProblemAutowired(module, parameter, manager, isOnTheFly, descriptorElement)
+            }
+            problems += getProblemByMethodWithoutParams(method, params, manager, isOnTheFly, descriptorElement)
+        }
         return problems
     }
+
+    private fun checkClassManagedBySubclass(
+        aClass: PsiClass,
+        manager: InspectionManager,
+        isOnTheFly: Boolean,
+    ): Array<ProblemDescriptor> {
+        var problems = emptyArray<ProblemDescriptor>()
+        for ((method, descriptorElement) in getAutowiredMethodsToInspect(aClass)) {
+            if (method.containingClass != aClass || method.isConstructor) continue
+            val params = method.parameterList.parameters
+            for (parameter in params) {
+                val declaration = InheritedAutowired.declaration(parameter) ?: continue
+                problems += getInheritedProblem(parameter, declaration, manager, isOnTheFly).orEmpty()
+            }
+            problems += getProblemByMethodWithoutParams(method, params, manager, isOnTheFly, descriptorElement)
+        }
+        return problems
+    }
+
+
 
     private fun canInspectPrivateGenericBase(owner: PsiClass): Boolean =
         owner.isValid && owner.hasModifierProperty(PsiModifier.PRIVATE) &&
@@ -143,9 +158,7 @@ class SpringBeanIncorrectAutowiringInspection : SpringBaseUastLocalInspectionToo
         .flatMap { parameter ->
             val declaration = InheritedAutowired.declaration(parameter)
             if (declaration == null || !InheritedAutowired.usesOwnerTypeParameter(parameter, declaration)) emptySequence()
-            else getInheritedProblem(
-                parameter, declaration, InheritedAutowired.bindings(module, parameter, declaration), manager, isOnTheFly
-            ).asSequence()
+            else getInheritedProblem(parameter, declaration, manager, isOnTheFly, module).orEmpty().asSequence()
         }.toList().toTypedArray()
 
     private fun isSourceDeclaration(method: PsiMethod): Boolean {
@@ -159,10 +172,12 @@ class SpringBeanIncorrectAutowiringInspection : SpringBaseUastLocalInspectionToo
     private fun getInheritedProblem(
         variable: PsiVariable,
         declaration: PsiMember,
-        bindings: List<InheritedAutowired.Binding>,
         manager: InspectionManager,
         isOnTheFly: Boolean,
-    ): Array<ProblemDescriptor> {
+        module: Module? = ModuleUtilCore.findModuleForPsiElement(variable),
+    ): Array<ProblemDescriptor>? {
+        val bindings = module?.let { InheritedAutowired.bindings(it, variable, declaration) }.orEmpty()
+        if (bindings.isEmpty()) return null
         val relevant = if (ExplytPsiUtil.isTestFiles(variable)) bindings else bindings.filterNot { it.testSource }
         if (relevant.isEmpty() || declaration.isAutowiredByRequiredTrue() == false) return emptyArray()
         if (relevant.any { it.type == null || it.type.isOptional || it.candidates(variable).isNotEmpty() }) return emptyArray()
@@ -427,15 +442,16 @@ class SpringBeanIncorrectAutowiringInspection : SpringBaseUastLocalInspectionToo
     private fun getProblemByClassWithoutComponent(
         aClass: PsiClass,
         manager: InspectionManager,
-        isOnTheFly: Boolean
+        isOnTheFly: Boolean,
+        reported: (PsiMember) -> Boolean = { true },
     ): Array<ProblemDescriptor> {
         var problems = emptyArray<ProblemDescriptor>()
 
         val fields = aClass.fields
-            .filter { it.isInjectOrAutowiredByRequiredTrue() }
+            .filter { reported(it) && it.isInjectOrAutowiredByRequiredTrue() }
             .map { it as PsiNameIdentifierOwner }.toSet()
         val methods = aClass.methods
-            .filter { it.isInjectOrAutowiredByRequiredTrue() }
+            .filter { reported(it) && it.isInjectOrAutowiredByRequiredTrue() }
             .map { it as PsiNameIdentifierOwner }.toSet()
         val elements = fields + methods
 

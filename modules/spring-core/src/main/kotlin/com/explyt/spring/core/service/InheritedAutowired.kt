@@ -20,6 +20,7 @@ import com.intellij.psi.search.searches.ClassInheritorsSearch
 import com.intellij.psi.util.CachedValueProvider
 import com.intellij.psi.util.CachedValuesManager
 import com.intellij.psi.util.MethodSignatureUtil
+import com.intellij.psi.util.PsiUtil
 import com.intellij.psi.util.TypeConversionUtil
 
 internal object InheritedAutowired {
@@ -68,9 +69,11 @@ internal object InheritedAutowired {
         return applicableContexts(module, owner, declaration).map { (contextModule, context) ->
             val resolved = if (parameters.isEmpty()) declaredType.takeIf(::isResolved)
             else if (parameters.any { it.owner != owner }) null
+            else if (context.beanClass == owner) TypeConversionUtil.erasure(declaredType)?.takeIf(::isResolved)
             else {
                 val substitutor = TypeConversionUtil.getSuperClassSubstitutor(owner, context.beanClass, context.substitutor)
-                if (parameters.any { substitutor.substitute(it) == null }) null
+                if (PsiUtil.isRawSubstitutor(owner, substitutor)) TypeConversionUtil.erasure(declaredType)?.takeIf(::isResolved)
+                else if (parameters.any { substitutor.substitute(it) == null }) null
                 else substitutor.substitute(declaredType)?.takeIf(::isResolved)
             }
             Binding(contextModule, context.testSource, resolved)
@@ -99,10 +102,10 @@ internal object InheritedAutowired {
         CachedValuesManager.getCachedValue(owner) {
             val ownerModule = ModuleUtilCore.findModuleForPsiElement(owner)
             val modules = ownerModule?.let { scopeModule ->
-                ClassInheritorsSearch.search(owner, scopeModule.moduleWithDependentsScope.uniteWith(scopeModule.moduleTestsWithDependentsScope), true)
-                    .asSequence()
+                val scope = scopeModule.moduleWithDependentsScope.uniteWith(scopeModule.moduleTestsWithDependentsScope)
+                (sequenceOf(owner) + ClassInheritorsSearch.search(owner, scope, true).asSequence())
                     .filter { !it.isInterface && !it.hasModifierProperty(PsiModifier.ABSTRACT) }
-                    .mapNotNull { ModuleUtilCore.findModuleForPsiElement(it) }
+                    .mapNotNullTo(HashSet()) { ModuleUtilCore.findModuleForPsiElement(it) }
                     .flatMapTo(HashSet()) { ModuleUtilCore.getAllDependentModules(it) + it }
             }.orEmpty()
             CachedValueProvider.Result(
@@ -144,6 +147,7 @@ internal object InheritedAutowired {
             ) continue
             val concrete = ConcreteBean(beanClass, factoryType?.substitutor ?: PsiSubstitutor.EMPTY,
                 bean !in production || isTestFiles(bean.psiMember) || isTestFiles(beanClass))
+            owners.getOrPut(beanClass, ::LinkedHashSet).add(concrete)
             val visited = hashSetOf(beanClass)
             var parent = beanClass.superClass
             while (parent != null && parent.qualifiedName != CommonClassNames.JAVA_LANG_OBJECT && visited.add(parent)) {

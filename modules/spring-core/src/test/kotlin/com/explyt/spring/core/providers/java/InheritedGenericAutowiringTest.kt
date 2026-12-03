@@ -69,7 +69,7 @@ class InheritedGenericAutowiringTest : ExplytMultiModuleTestCase() {
             }
         """.trimIndent())
         assertEquals(setOf("example.owned.Holder"), activeBeans(module).filter { it.startsWith("example.owned.") }.toSet())
-        assertDiagnostics(listOf(holder), listOf("Holder.java:port"), missingType = "T")
+        assertDiagnostics(listOf(holder), listOf("Holder.java:port"), missingType = "Port")
     }
 
     fun testOptionalInheritedFieldWithoutCandidatesHasNoDiagnostic() =
