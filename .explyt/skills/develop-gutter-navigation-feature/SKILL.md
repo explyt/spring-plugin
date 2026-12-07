@@ -44,6 +44,8 @@ Resolve before starting:
    - Anchor the marker on a **leaf** element. `LineMarkerInfo` logs `Performance warning: LineMarker is supposed to be registered for leaf elements only` for anything with a first child — and `LOG.error` in unit-test mode, so a non-leaf anchor fails the tests. This is why `EventListenerLineMarkerProvider` anchors on `uCallExpression.methodIdentifier.sourcePsiElement`, not on `sourcePsi`.
    - Keep marker creation cheap (highlighting hot path): read only declared types there and leave meta-annotation / index resolution to the lazy supplier.
    - Put `StatisticService.addActionUsage` **inside the lazy target supplier**, not at marker creation: the marker is built on every highlighting pass, so counting there measures file opening rather than clicks (`coding-guard` §6 does not say where).
+   - Distinguish "not declared" from "declared but unreadable" for every annotation value the supplier reads (class `@RequestMapping` prefix, method path): an unreadable value yields no rows, and the provider creates no marker for it — never a fallback to root or an empty path. This provider-level decision is separate from the builder's lazy empty-targets behaviour above.
+   - Keep a value that doubles as a lookup/equality key (e.g. `EndpointElement.path`) canonical and module-independent; render host/port only at the presentation layer, and test the matching entry point (`getEndpointElements`), not only the search.
 
 4. **Resolve the module correctly.** `ModuleUtilCore.findModuleForPsiElement` reaches its library branch only for a `PsiFileSystemItem`, so an ordinary expression PSI inside a jar resolves to `null` and the idiom `?: return emptyList()` silently kills the feature there. If the anchor can come from a library:
 
@@ -106,6 +108,8 @@ Report at the end:
 - [ ] No fix relies on library **sources** being present or on widening `moduleWithDependenciesAndLibrariesScope`.
 - [ ] The marker is anchored on a leaf element (no `Performance warning: LineMarker is supposed to be registered for leaf elements only`).
 - [ ] `addActionUsage` sits inside the lazy target supplier, not at marker creation.
+- [ ] Unreadable annotation values produce no rows/gutter, never a root/empty fallback.
+- [ ] Key values stay canonical and module-independent; host/port rendering is presentation-only and the matching entry point is tested directly.
 - [ ] Empty-state text states a fact about the search, not about the world, and is asserted via `getGutterEmptyText`.
 - [ ] Tests assert through the installed gutter (no renderer constructed in the test), assert exact target counts, and any reflective read fails by name for both absent value and absent field.
 - [ ] Library-specific tests assert `isInLibrarySource` and a `null` module for the anchor; cross-module tests derive placement from the module the platform picked.

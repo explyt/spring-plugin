@@ -17,9 +17,7 @@ Create or find an issue in `explyt/spring-plugin` from a user description, follo
 - Never create a new issue when an open (or relevant closed) issue with the same core outcome already exists.
 - Before creating an issue, always do light codebase research and a similar-issue search.
 - Do not implement, deep-review, or refactor code: research only enough for a good title, body, labels, and template choice.
-- Pick labels from the live repository label list (`gh label list --repo explyt/spring-plugin`); never invent label names.
-- **Verify every label exists before passing it to `gh`**, including labels named in this skill and labels declared by the issue forms. `gh issue create` fails outright on an unknown label. Check with:
-  `gh label list --repo explyt/spring-plugin --limit 200 --json name --jq '.[].name'` and match exactly.
+- **Verify every label exists before passing it to `gh`**, including labels named in this skill and labels declared by the issue forms; `gh issue create` fails outright on an unknown label. Fetch with `gh label list --repo explyt/spring-plugin --limit 200 --json name --jq '.[].name'` and match exactly; never invent label names.
 - **Do not trust the `labels:` field in `.github/ISSUE_TEMPLATE/*.yml`.** A form may declare a label that does not exist in the repository (verified: the feature form declares `feature-request`, which is **absent**, so that form silently applies nothing). Treat the forms as the source of truth for *body structure only*, and verify each declared label against `gh label list` before relying on it.
 - **The issue category is the GitHub issue Type, not a label.** Set the Type from `Classification rules` on every created issue and never add a label that restates it.
 - **Never use `plugin-bug`, even if a fresh fetch shows it again.** It was deleted on 2026-09-30 after every issue carrying it received Type `Bug`; do not pass, re-create, or suggest it.
@@ -29,6 +27,8 @@ Create or find an issue in `explyt/spring-plugin` from a user description, follo
 - If issue creation is blocked (permissions, auth, missing tooling), return the ready-to-create title/body/labels and the exact blocker instead of retrying.
 - When creating or proposing a new issue, always append as the final body line: `_Created automatically by github-issue-manager skill._`
 - Never include secrets, tokens, private customer data, or local absolute paths in an issue body.
+- Verify every claim taken from a reviewer log or agent report against `git show public/main:<path>` before filing: symptoms are usually right, root causes often wrong; file by the verified root cause.
+- When the request only adds evidence, a probe result, or progress to an outcome an existing issue already covers, comment on that issue (step 5 → step 7 comment path) instead of filing a new one; name private projects generically.
 - For delegated codebase research use `call_ask_agent`; the subagent must return a complete summary inline (no artifact files needed for this light research).
 
 ## Live label catalog and module/feature mapping
@@ -123,6 +123,7 @@ The `Type` column names a type from `Issue types`; the `Labels to apply` column 
 
 - **Lane A — roadmap items**: implemented by the Explyt team; no extra labels needed.
 - **Lane B — contributor-friendly**: if the issue is genuinely optional, well-scoped, and a longer wait costs nothing (small UX, docs, messages, one focused inspection), suggest the `good first issue` and `help wanted` labels and say so in the report. Only suggest labels present in the live label list — both exist as of 2026-09-30. Do not apply them to work needing non-trivial PSI/resolve logic, language-version gating, or multi-namespace handling.
+- For a Lane B issue, add a contributor guide to `Additional context` (or propose it as a comment in the report): entry-point file, template to copy, registration step, suggested PR split, one-class test command, sandbox command, the mandatory negative case, and the ~two-week claim window.
 
 ## Body templates
 
@@ -165,6 +166,14 @@ Gradle | Maven | IntelliJ
 
 _Created automatically by github-issue-manager skill._
 ```
+
+Bug body rules:
+
+- Pin the code in `Additional context`: `Where (public/main <sha>)` with `path:line`; include crash-report counts and affected builds without internal links.
+- Add an `Acceptance` paragraph naming the test shape (Java+Kotlin twins where the feature has both).
+- A regression states `Regression of #N` and the release generation that shipped it in the body.
+- A defect found by code reading only is labelled `static-analysis hypothesis, not stack-proven`, with the unproven precondition and the evidence needed to confirm it.
+- A class-loader crash (`NoClassDefFoundError` in `<clinit>`) states whether it was reproduced on the released IDE build, not only `verifyPlugin`; group all entry points of one cause in one issue.
 
 ### Compatibility body
 
@@ -277,7 +286,8 @@ Fill unknown optional fields with `_No response_`. For a Bug, replace the requir
 
 5. **Decide: existing vs new**
    - Treat an issue as existing when the core requested outcome is the same, even if the wording, labels, or form differ.
-   - If a match exists, stop and return its number, title, URL, state, Type, labels, and a short match explanation.
+   - If a match exists and the request only adds evidence, a probe, or progress to that outcome, go to step 7 with the comment path (outcome `commented`).
+   - Else if a match exists, stop and return its number, title, URL, state, Type, labels, and a short match explanation.
    - If only related issues exist, keep them for `Additional context` and continue.
 
 6. **Prepare title, labels, and body**
@@ -285,11 +295,13 @@ Fill unknown optional fields with `_No response_`. For a Bug, replace the requir
    - Type: take it from the `Classification rules` table; a Question has none.
    - Labels: add `compatibility` or `question` for those categories and `type:internal` for a Task; add at most one matching area label and at most three relevant topic labels from the live list. A Bug and a Feature carry no category label. Add `good first issue` / `help wanted` only when the two-lane policy permits it.
    - Body: fill the matching template above; add investigated modules/classes and related issue links to `Additional context`.
+   - A follow-up issue's body opens with `Follow-up to #N / PR #M` (the title keeps the form prefix); the body has numbered, independently acceptable blocks, each marked as defect or verification/measurement work.
    - If the prepared Type is not in the enabled list from step 3, go to step 8 with outcome `blocked` and the prepared payload; a Question skips this check.
 
 7. **Create the issue or produce a dry payload**
    - Execution: single; creation is a side effect and must happen once.
    - If the user asked for a dry run, go to step 8 with outcome `dry-run`; do not run any create, edit, or read-back command.
+   - Comment path (from step 5): a dry run returns `dry-run` with the proposed comment; else append with `gh issue comment <n> --repo explyt/spring-plugin --body-file <tmpfile>`. The comment names the project generically, the Boot/IDE version, the tool call or probe, and observed vs expected. Any failed comment returns `blocked` with the comment payload; never retry an ambiguous failure. A successful comment returns outcome `commented`; never create an issue on this path.
    - Else create with `gh issue create --repo explyt/spring-plugin --title "..." --type <Type> --body-file <tmpfile>`. Omit `--type` only for a Question. Add `--label <comma-separated verified labels>` only when the prepared label set is non-empty; never pass a form label that was absent from the live catalog.
    - Do not retry `gh issue create`: an ambiguous failure may have created the issue already. Report the exact failure and the ready payload as `blocked`.
    - Verify the Type with `gh issue view <n> --repo explyt/spring-plugin --json issueType --jq '.issueType.name // "none"'`, where the expected value is the prepared Type or `none` for a Question.
@@ -316,6 +328,15 @@ Return exactly one of:
 - Labels:
 - Why it matches:
 
+### Comment on existing issue
+
+- Outcome: `commented`
+- Classification: Bug | Compatibility | Feature | Question | Task — short reason
+- Issue: `#number title`
+- URL:
+- Comment URL:
+- Evidence appended:
+
 ### Created issue
 
 - Outcome: `created`
@@ -333,12 +354,13 @@ Return exactly one of:
 
 - Outcome: `dry-run`
 - Classification: Bug | Compatibility | Feature | Question | Task — short reason
-- Proposed title:
-- Proposed category:
-- Proposed type:
-- Proposed labels:
-- Unavailable labels omitted:
-- Proposed body:
+- Proposed title (issue path only):
+- Proposed category (issue path only):
+- Proposed type (issue path only):
+- Proposed labels (issue path only):
+- Unavailable labels omitted (issue path only):
+- Proposed body (issue path only):
+- Proposed comment (comment path only):
 - Related issues considered:
 
 ### Blocked
@@ -346,12 +368,13 @@ Return exactly one of:
 - Outcome: `blocked`
 - Classification: Bug | Compatibility | Feature | Question | Task — short reason
 - Blocker:
-- Proposed title:
-- Proposed category:
-- Proposed type:
-- Proposed labels:
-- Unavailable labels omitted:
-- Proposed body:
+- Proposed title (issue path only):
+- Proposed category (issue path only):
+- Proposed type (issue path only):
+- Proposed labels (issue path only):
+- Unavailable labels omitted (issue path only):
+- Proposed body (issue path only):
+- Proposed comment (comment path only):
 - Related issues considered:
 
 ## Acceptance checklist
@@ -366,5 +389,8 @@ Return exactly one of:
 - [ ] Bug creation asked for plugin version, IDE build, and build system when any is missing, and the body contains one selected build system.
 - [ ] Every applied label verified verbatim against the live label list and mapped to a current module/feature/category (not taken blindly from the issue form's `labels:` field); absent module labels were omitted and reported in `Unavailable labels omitted`; two-lane policy considered.
 - [ ] Body ends with `_Created automatically by github-issue-manager skill._`.
+- [ ] Claims from reviewer logs or agent reports were verified against `public/main` before filing; the issue states the verified root cause.
+- [ ] Bug body pins code at a named commit, names the test shape in Acceptance, marks regressions and code-reading hypotheses, and states the released-build reproduction status of a class-loader crash.
+- [ ] New evidence for an existing outcome went to the comment path (`commented`, or `dry-run`/`blocked` with the comment payload), never to a new issue.
 - [ ] Final response follows one of the declared output formats.
 - [ ] At most one issue created for one user request.

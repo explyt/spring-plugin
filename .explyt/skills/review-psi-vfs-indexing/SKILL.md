@@ -48,6 +48,7 @@ Use and reference these checklist IDs when applicable:
 - `containingFile.virtualFile` can be `null` for in-memory PSI — always use `?.` (bean/config resolution frequently runs over synthetic PSI).
 - Problematic types to always consider: `DiffVirtualFile`, `ScratchVirtualFile`, `LightVirtualFile`, PR `VirtualFile`, non-project files, files from libraries vs. project content.
 - Use `ProjectFileIndex` to confirm project membership before treating a file as a project configuration source (YAML/properties scanning).
+- Gate `VirtualFile.toNioPath()` on a real NIO path (`file.fileSystem.getNioPath(file) != null`), not on `isInLocalFileSystem` — that is true for `temp://` files. Jar entries and other non-NIO files must disable the feature, never throw.
 
 ### 3. VFS / Document API
 
@@ -75,6 +76,8 @@ Use and reference these checklist IDs when applicable:
 - Expensive computations → `CachedValuesManager.getCachedValue()`. Without caching, every call traverses the subtree. This project uses `CachedValuesManager` heavily in bean search and metadata services — follow the established patterns.
 - Cache dependencies must be correct: `PsiModificationTracker.MODIFICATION_COUNT` for PSI changes, `ProjectRootManager` for classpath changes. This project additionally provides `ModificationTrackerManager` (e.g. `getUastModelAndLibraryTracker()`, `getLibraryTracker()`, `getExternalSystemTracker()`) — prefer the narrowest correct tracker.
 - **Critical trap**: `CachedValue` with `ProjectRootManager` + index access → MUST also add `DumbService.getInstance(project)` as a dependency. The platform no longer increments the root-changes tracker when dumb mode ends → stale cache after indexing completes.
+- **`CachedValueProvider` captures are frozen**: the first provider wins for a holder/key, and implicit keys derive from the provider lambda class. Flag captures not derived from the holder (per-call arguments, mutable processors, classpath probes) and shared lambdas after a refactor merges cached copies; require an explicit key including the varying parameter (`CacheKeyStore.getInstance(project).getKey<T>("X($param)")`) or a map keyed by it inside the provider. The stability checker reports once per key per JVM — assert recomputation on a changed world, not absence of a logged error.
+- Module-wide config-file scans must be cached in a `CachedValue` keyed on a precise config-file tracker; an uncached scan behind a frequently bumped tracker makes batch quick fixes quadratic.
 - Cache invalidation is a correctness issue, not just performance. Wrong dependency = user sees stale beans/endpoints until IDE restart.
 - For non-PSI caches: use a bounded cache with TTL/size or a project-scoped `Disposable` that clears on project close. No unbounded `HashMap` / `ConcurrentHashMap` for long-lived caches.
 
@@ -158,6 +161,7 @@ This plugin relies on UAST (`toUElement` / `toUElementOfType`) as the primary wa
 
 - Use `DumbAware`, `DumbService.runWhenSmart {}`, or `smartReadAction` where feasible.
 - If code uses indexes, do not rely on raw `DumbService.isDumb()` as a correctness guard; it is a point-in-time check.
+- PSI tree-change listeners run on the EDT, in dumb mode and on incomplete PSI: never call `getType`/`equalsToText`/resolve there — decide from element text and bump trackers conservatively when undecidable.
 
 ## What counts as a real finding here
 

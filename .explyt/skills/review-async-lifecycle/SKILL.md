@@ -58,6 +58,8 @@ Use and reference these checklist IDs when applicable:
 - `runReadActionBlocking` supplies a read lock but does not move execution off the EDT and therefore does not make an index/resolve operation fast or freeze-safe.
 - A read lock is not a slow-operation sanitizer: `ReadAction.nonBlocking` fixes missing read access, but a non-cancellable read or index lookup still needs a background/cancellable boundary to avoid EDT blocking.
 - `ReadAction.compute` / `ReadAction.run` are deprecated since 2026.1. Use `runReadAction` in blocking code or cancellable `readAction {}` in coroutines.
+- Platform callbacks such as `RunConfigurationExtension.updateJavaParameters`, file-chooser `isBuildFile` and file filters are invoked without a read action — wrap PSI/index lookups in a read action or answer from stored run-configuration metadata.
+- A `DocumentListener` must not save, reload or touch editor state while `document.isInBulkUpdate`; `bulkUpdateFinished` still runs inside bulk mode — defer the save via `invokeLater` with a disposal guard and keep non-bulk edits synchronous. Test with `DocumentUtil.executeInBulk` plus a plain-edit control.
 - `ModalityState.any()` + write action = forbidden. Use `defaultModalityState()` or `nonModal()`.
 - No write actions in UI renderers (`paint()`, `TableCellRenderer`, `ListCellRenderer`).
 - Minimize write action scope — move all preparation (PSI reads, computations) outside.
@@ -171,10 +173,13 @@ A background thread holding a long read lock indirectly freezes EDT (EDT waits f
 - **Mutable collections**: in concurrent coroutines, `mutableListOf` + `launch { list.add() }` = race condition — use `async + awaitAll` or `ConcurrentLinkedQueue`.
 - **`runBlocking` in `init {}`**: blocks whatever thread creates the service. Use `scope.async` + `suspend fun getData()`.
 
-### 10. Async-sensitive UI state cleanup
+### 10. Async-sensitive state cleanup
 
 - Every `showSpinner()` / `setEnabled(false)` must have a matching reset on **ALL** exit paths: success, error, cancellation.
 - Use `NonCancellable` context for UI cleanup on cancellation.
+- An in-flight/single-flight flag is state, not a latch: reset it in the worker's `finally` and on executor rejection, or one ordinary failure permanently disables all future attempts. Test task failure and executor rejection, not only the single-flight case.
+- An async hand-off must flush when it observes initialization completed and re-check pending work after clearing its flag — a producer can offer work during the drain and strand it forever.
+- Coalesce repeated per-project requests as one in-flight request plus one follow-up marker; never drop the follow-up (state may change while the first run is in progress), and expire the request with the project service.
 
 ## What counts as a real finding here
 

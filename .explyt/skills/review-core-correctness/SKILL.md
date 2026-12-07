@@ -54,6 +54,12 @@ The most important question: **does the code do what it claims to do?**
 - **Reachability through filters**: a static sink reached through a generic interface, virtual call or loader registry must be checked against actual preceding filters and concrete implementations; do not report a defect from the sink signature alone.
 - **Thread-guard semantics**: a read-lock guard can invalidate a no-read-lock finding, while the same read lock does not make slow index work safe on EDT. Keep these verdicts separate.
 - **Return type semantics**: `getX()` (singular) → single item or null. `getXs()` (plural) → collection. Return `Set` if duplicates are impossible, `List` only if order matters.
+- **Comparator ties**: when a comparator chain can tie between semantically different candidates (prod vs test resources), add the discriminating rank explicitly — rank, don't filter. Widening a search scope changes every consumer of that search.
+- **Per-element robustness in discoverers**: a discoverer mapping search results to beans must skip anonymous, local, abstract and non-registered inheritors per element; one throwing element must never drop the whole module's contribution.
+- **User templates compiled to regex**: strip query/split only outside `{...}` templates and treat an uncompilable pattern as "no match" — never let `PatternSyntaxException` escape.
+- **Injection ranges are host-relative**: `MultiHostRegistrar.addPlace` expects a range relative to the selected injection host, not the whole expression — map expression offsets through each host's text-range start; keep a single-literal control and a concatenation regression test.
+- **Non-file-backed editors**: `CodeVisionProvider.precomputeOnUiThread` may receive an editor with no `VirtualFile` — return an empty vision state before accessing file metadata.
+- **Built-in server policy blocks answer 404**: relax `isOriginAllowed` (not `isAccessible`) only on a dedicated handler serving one static resource, never on a handler that also serves project content; a blocked request is indistinguishable from a wrong URL.
 
 ### 2. Architecture and design
 
@@ -94,7 +100,7 @@ This is a multi-module Gradle project under `modules/` (dependencies flow downwa
 - **Comments**: explain *why*, not *what*. If code needs a `what` comment, prefer rewriting the code.
 - **Dead code**: unused imports, unreachable branches, commented-out blocks → remove.
 - **Complexity**: deeply nested `if` / `when` / `try` → prefer early returns and guard clauses.
-- **Kotlin idioms** (project uses Kotlin 2.3.x, JDK 21): prefer `val` over `var`, `when` over long `if-else` chains, `data class` for value objects, `sealed` for closed hierarchies, `use {}` for resources, `require()` / `check()` for preconditions.
+- **Kotlin idioms** (project Kotlin version: `kotlinVersion` in `gradle.properties`; JDK 21): prefer `val` over `var`, `when` over long `if-else` chains, `data class` for value objects, `sealed` for closed hierarchies, `use {}` for resources, `require()` / `check()` for preconditions.
 - **Logging style**: use `com.intellij.openapi.diagnostic.Logger` (`logger<T>()`) with lazy message extensions like `logger.debug { "msg $expensive" }`; never build expensive log strings eagerly.
 - **No FQN in code**: use short names + import.
 - **Default parameter values**: only use when default is correct in ≥95% of cases and accidental use in remaining cases can only cause minor bugs.

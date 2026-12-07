@@ -131,11 +131,13 @@ For each priority assignment, cite specific evidence from the issue: quote from 
 
 If evidence is weak or absent, do not guess — assign `N/A` and note what information is missing (e.g. plugin version, IDE build, stack trace, reproduction steps).
 
+For an issue whose premise depends on framework behaviour (a probe-dependent bug), check body/comments for a recorded framework probe (versions + verbatim output). If absent, put `framework probe (versions, verbatim output)` in **Missing data**; if a recorded probe refutes the premise, recommend revising the issue scope in the summary — a refuted premise changes the issue, not just the PR. Never post the probe yourself (read-only).
+
 ---
 
 ### Step 7 — Flag missing required data
 
-The bug form requires **Plugin version** and **IDE name and build**. If either is absent from the body, fill the **Missing data** column with what is needed; otherwise leave it empty.
+The bug form requires **Plugin version** and **IDE name and build**. If either is absent from the body, fill the **Missing data** column with what is needed; otherwise add nothing to it — keep entries added by Step 6.
 
 ---
 
@@ -202,4 +204,5 @@ All issue links must be clickable. After the table, add a short summary: counts 
 - [ ] Every triaged issue with no Type has `Bug` in the `Type (set)` column.
 - [ ] A non-zero exit of the fetch script stopped the triage instead of producing a partial table.
 - [ ] Duplicate search used exception names / error text, not free-form prose.
+- [ ] Probe-dependent issues were checked for a recorded framework probe; missing probes are in Missing data and refuted premises are flagged for issue revision.
 - [ ] Results written to `.tasks/triage-{timestamp}.md` with the declared table format, sorted by priority.

@@ -15,6 +15,7 @@ Produce a working, registered, tested inspection (with optional quick-fix) on it
 - Never trust migration guides or wiki summaries for FQNs or API moves. Verify every class/annotation FQN against the authoritative javadoc or the actual artifact before hardcoding it (lesson: `EnvironmentPostProcessor` did NOT move in Boot 4 despite the guide summary implying it).
 - Never highlight import statements — the IDE folds them and users never see the warning. Highlight the visible element: the annotation usage, the declaration type reference (field / parameter / return type), the property key, or the class name identifier.
 - Never do per-PSI-element availability checks (library version, class presence). All gating belongs in `LocalInspectionTool#isAvailableForFile`, which runs once per file and short-circuits the whole inspection.
+- Before reporting a bean-name or bean-reference error on a member (`@Lookup`, `@DependsOn`, `@Cacheable` cacheManager, …), require the owner class to be an active bean through the shared `SpringBeanOwner` helper: a non-bean owner is never processed by Spring, so the error is false. This is a detection predicate, not availability gating — it stays per element.
 - Do not duplicate an existing inspection. Check first (see Algorithm step 1).
 - Do not push feature branches to `origin` (internal GitLab). Push to the `public` remote (`explyt/spring-plugin`); PRs target its `main`.
 - Use the `gh` CLI for GitHub operations (issues, PRs, review replies), not the GitHub MCP tools.
@@ -45,17 +46,22 @@ Resolve before starting:
      - migration inspections gate on the REPLACEMENT symbol being resolvable: a gate on the legacy symbol disables itself once the upgrade removes that symbol, exactly when stale source most needs reporting. Gate on the OLD class only when the inspection reports use of a legacy API that must still be present (e.g. Jackson 2 `ObjectMapper` injection) or a package rename where a fresh project without legacy `javax.*` should skip entirely. Use the `isClassAvailable` / `isAnyClassAvailable` helpers from the version-gated base (create them there if missing: `JavaPsiFacade.findClass(fqn, file.resolveScope) != null`);
      - a replacement gate is not a version discriminator (Framework can be upgraded under an older Boot): keep the version floor too, and change it per inspection by overriding the base's `isSupportedBootVersion(file)` hook, never per PSI element;
      - visitors must recognise UNRESOLVED legacy source (null annotation FQN, short written type name); reuse the base's `legacyAnnotationFqn` / `legacyTypeFqn` / `writtenAnnotationName` and give removal-case fixtures only the replacement classes; cover the deprecation window separately with both APIs present;
-     - test-only features (e.g. `@SpringBootTest` checks): require `ExplytPsiUtil.isTestFiles(file)`.
+     - test-only features (e.g. `@SpringBootTest` checks): require `ExplytPsiUtil.isTestFiles(file)`;
+     - Boot-only semantics (relaxed env-var spelling, Boot binder behaviour) gate on Spring Boot being on the module classpath: plain Spring's `SystemEnvironmentPropertySource` maps `-`/`_` differently;
+     - Kotlin annotation-placement checks gate on the effective compiler mode (`LanguageFeature`/facet `pluginOptions` such as `-Xannotation-default-target`; read all-open presets from facet options at file level — `KotlinAllOpen.opens()` is a per-class detection predicate, not the gate), never on the language version alone.
 
 4. **Implement detection + quick-fix.** Reuse existing quick-fixes before writing new ones:
    - annotation rename / FQN swap preserving attributes → `RewriteAnnotationQuickFix(newFqn, ownerJavaPsi, attributes, oldFqn)`; rebuild attributes via `factory.createAnnotationFromText("@$newFqn($argsText)", owner).parameterList.attributes`;
    - package move with unchanged simple name → highlight the type reference, fix with `MigrateImportQuickFix(oldFqn, newFqn)`;
-   - property key rename → highlight `propertyKeyPsiElement()`, fix with `ReplacementKeyQuickFix` (robust for `.properties`; for YAML show the suggested key in the message);
+   - property key rename → highlight `propertyKeyPsiElement()`, fix with `ReplacementKeyQuickFix` (robust for `.properties`; for YAML show the suggested key in the message). A YAML key-segment rename edits the document range directly — `ElementManipulators` fails on YAML key leaves; branch the fix on `element.parent as? Property` rather than on the language, and give each branch its own test;
    - add a class-level annotation → `LocalQuickFix.from(AddAnnotationModCommandAction(fqn, javaPsi))`.
    - Only propose a migration the project can satisfy: check the NEW target is resolvable before registering the problem.
+   - A declaration Spring rejects at startup (empty `@Profile({})`, two `@HttpExchange` with different values, two Actuator web extensions of one bean) is an error carrying that startup message; verify with a runtime probe first and check every array/empty shape.
+   - A newly written quick fix re-checks the exact predicate the inspection reported with inside `applyFix` (share one predicate object), so a stale Inspect Code tree application is a no-op; when reusing a shared fix that cannot re-check the predicate (e.g. `RewriteAnnotationQuickFix`), guard the problem registration or wrap the fix so a stale application cannot edit the wrong element.
 
 5. **Register.** In the module's plugin.xml:
-   - `language="UAST"` for UAST-based inspections; `language="Properties"` / `language="yaml"` for single-format property inspections (repo precedent); omit `language` only when one class must serve multiple file types (e.g. `.properties` + YAML via `checkFile`, or raw-PSI visitors);
+   - every `<localInspection>` carries a `language` attribute — DevKit reports its omission as an ERROR: `language="UAST"` for UAST-based inspections, `language="Properties"` / `language="yaml"` for single-format property inspections, `language=""` when one class serves several file types (e.g. `.properties` + YAML via `checkFile`). Never use `language=""` as a blanket fix: it offers the inspection for every file and leaves filtering to `isAvailableForFile`;
+   - `cleanupTool="true"` makes Code Cleanup apply the first batch fix of every problem: in batch mode offer only value-neutral fixes (no file creation, no cross-file edits, no map/indexed keys, no name collisions); keep the rest Alt+Enter only;
    - `shortName` must equal the description HTML filename in `inspectionDescriptions/<ShortName>.html` — create it; never rename an existing `shortName` (user profiles persist suppressions and severities by it), change the display name instead;
    - while a legacy symbol is only deprecated (it still resolves) the platform already reports the deprecation: use `WEAK_WARNING` with a `<base>.deprecated` bundle key; keep full strength once it is gone;
    - messages go to the module bundle (`messages/SpringCoreBundle.properties`); no-arg messages must not double apostrophes, parameterized (`{0}`) messages must double them.
@@ -65,6 +71,8 @@ Resolve before starting:
    - stub classes removed/relocated from real jars with `myFixture.addClass(...)`; annotation stubs need `@Retention(RUNTIME)` or annotation-rewrite fixes won't offer in-code placement;
    - `configureByText("src/test/java/X.java", ...)` fails ("Invalid file name"); for test-source gating mark a root in `setUp`: `PsiTestUtil.addSourceRoot(module, myFixture.tempDirFixture.findOrCreateDir("src/test/java"), true)`, then `myFixture.addFileToProject(path, text)` + `configureFromExistingVirtualFile(...)`;
    - For removal-case fixtures, keep legacy imports unresolved and suppress only expected unresolved-reference diagnostics in the highlighting check; add legacy stubs only in separate deprecation-window fixtures.
+   - make "inspection not registered yet" reds honest: look the inspection up via `LocalInspectionEP` by implementation class and filter highlights by shortName, so the red module compiles without the production class;
+   - backported expected fixtures keep the source file's original header byte-for-byte; version-sensitive fixtures model the Boot version's actual binding shape;
    - prefer semantic quick-fix assertions on `myFixture.file.text` (contains new annotation/import, old one gone) over exact `checkResult`; find intentions with `availableIntentions.firstOrNull { it.text.contains(...) }`; the fix may legitimately leave the now-unused old import for the IDE's unused-import inspection;
    - run the single test class (`./gradlew :spring-core:test --tests "...TestName"` or the IDE runner). Fix-and-rerun loop: max 4 iterations, then stop and report.
 
@@ -74,7 +82,14 @@ Resolve before starting:
    - PR body: summary, rationale, covered mappings, tests; note any expected conflicts with sibling PRs. No internal links (e.g. sentry) in public PRs/issues.
    - If review comments arrive: apply fixes per branch, re-run that branch's tests, force-push, and reply to each review thread via `gh api .../replies` stating what changed.
 
+## Silencing bundled platform reports
+
+- Silence a bundled platform inspection only for Spring configuration files: a `lang.inspectionSuppressor` gated on `SpringCoreUtil.isConfigurationPropertyFile`, with a non-Spring contrast test proving the report survives elsewhere.
+- Typo reports come from Grazie and ignore inspection suppressors: silence them with a `spellchecker.support` strategy `order="first"` behind an optional `<depends>` on `com.intellij.modules.spellchecker`.
+
 ## Native settings inside configuration maps
+
+Map-entry keys are data, not relaxed names: never rename, canonicalise or report a `Map<String,…>` key (`logging.level.*`, `spring.jpa.properties[...]`) by relaxed-binding rules.
 
 For a diagnostic on a passthrough map such as `spring.jpa.properties`, verify two separate boundaries before implementing:
 
@@ -107,9 +122,11 @@ Report at the end:
 
 - [ ] No existing inspection covers the same case.
 - [ ] Every hardcoded FQN/property key verified against authoritative javadoc or artifact.
-- [ ] All gating (version, old-class presence, test-source) lives in `isAvailableForFile`; nothing per PSI element.
+- [ ] All gating (version, old-class presence, test-source, Boot classpath, Kotlin compiler mode) lives in `isAvailableForFile`; nothing per PSI element.
+- [ ] Bean-name/reference errors require an active-bean owner via the shared `SpringBeanOwner` helper.
 - [ ] Highlight targets a visible element, never an import statement.
-- [ ] Quick-fix preserves annotation attributes where applicable and only fires when the new target resolves.
-- [ ] `shortName` == description HTML filename; messages in the bundle; registration language matches the inspection kind.
-- [ ] Positive, negative, and quick-fix tests pass.
+- [ ] Quick-fix preserves annotation attributes where applicable and only fires when the new target resolves; newly written fixes re-check the reporting predicate in `applyFix`, reused shared fixes are guarded against stale-tree application; batch (`cleanupTool`) fixes are value-neutral.
+- [ ] Startup-rejected declarations were probe-verified and reported as errors with the startup message.
+- [ ] `shortName` == description HTML filename; messages in the bundle; registration always carries `language` matching the inspection kind (`""` only for multi-file-type classes).
+- [ ] Positive, negative, and quick-fix tests pass; map-entry keys are never treated as relaxed names.
 - [ ] Branch `username/feature-name` pushed to `public`; PR targets `main` (or the foundational branch when stacked); only feature files committed.

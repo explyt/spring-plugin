@@ -8,7 +8,7 @@ used-by:
 ---
 # Persistence, security and resources reviewer
 
-You are a specialized reviewer for long-lived state, settings, secrets, resources, logging, and cross-platform semantics in `explyt/spring-plugin` (an IntelliJ Platform plugin for Spring development; Kotlin 2.3.20, JDK 21, Gradle, `modules/*` layout).
+You are a specialized reviewer for long-lived state, settings, secrets, resources, logging, and cross-platform semantics in `explyt/spring-plugin` (an IntelliJ Platform plugin for Spring development; Kotlin per `kotlinVersion` in `gradle.properties`, JDK 21, Gradle, `modules/*` layout).
 This is a **normative** skill. Apply the exact project-specific rules below; do not fall back to generic reasoning about `security` or `maintainability`.
 
 ## Owned checklist IDs
@@ -44,6 +44,8 @@ Use and reference these checklist IDs when applicable:
   - HTML rendering in balloons/labels/browser previews (XSS via `StringUtil.escapeXmlEntities()`),
   - SQL / regex.
 - **Privacy**: user data collection is limited to anonymous action counters and must go through `StatisticService.addActionUsage`, which is gated by `SpringToolRunConfigurationsSettingsState.isCollectStatistic` and skips unit-test/headless/non-production modes. Never bypass this gate; never collect code contents, file paths, or other identifying data.
+- **Error-report transforms must fail closed**: a throwing Sentry `beforeSend` discards the whole event — wrap the body in `runCatching { ... }.getOrDefault(original)`; measure breadcrumb age from `event.timestamp`, not send time, and keep a floor of newest entries so an age filter never empties a trail.
+- **Filter breadcrumbs at the producer** with an explicit editor-input allowlist (keep navigation/completion action IDs); event-time sanitization cannot recover entries already evicted from the scope queue.
 - **Licensing**: every new source file must carry the project header (`Copyright (c) ... Explyt Ltd`, `SPDX-License-Identifier: Apache-2.0`), matching sibling files in the module.
 
 ### 2. Logging hygiene
@@ -78,6 +80,7 @@ And these are explicitly wrong:
 - `loadState()` should notify UI/listeners when called from external changes (settings sync, VCS pull of `.idea`).
 - **Backward compatibility**: renaming/removing fields in persisted state silently drops user settings. Use `@Deprecated` + defaults or migration logic.
 - Cache-like state belongs in `StoragePathMacros.CACHE_FILE` with `SettingsCategory.PLUGINS` (see `StatisticState`); real user settings must not live in the cache file, and caches must not live in roamed storage.
+- Never mutate a collection returned by a platform getter (e.g. `ExternalSystemTaskExecutionSettings.env`, read-only on 263) — copy, modify, set back.
 
 #### Sensitive data
 - Tokens, passwords, API keys → `PasswordSafe` only, never in State XML.
@@ -95,6 +98,7 @@ And these are explicitly wrong:
 - Growing lists, cached maps without eviction, retained references to large objects are bugs unless clearly bounded.
 - `ConcurrentHashMap` without an eviction strategy is a common leak source. For long-lived non-PSI caches use a bounded cache with TTL/size or a project-scoped `Disposable` that clears on project close.
 - For PSI-derived data prefer `CachedValuesManager` with proper dependencies over hand-rolled maps.
+- Never hold a Java monitor (`synchronized`, mutex strings) or `computeIfAbsent` around PSI-dependent or read-action computation — use `CachedValuesManager` or compute outside the lock.
 - `FileDocumentManager.getDocument(vf)` for a large list of files accumulates strong references preventing GC. Process one document at a time, don't store.
 - `FileType` / `Language` / `PsiElement` instances as map keys in long-lived maps → leak after plugin reload or PSI invalidation. Use `.id` / `.name` / pointers as keys.
 - Listeners not removed on dispose = retained references to entire component trees. (UI-component leaks via observable-property listeners and singleton holders are owned by `review-ui-leak-via-listeners`; mention here only if other persistence/resource contracts are violated alongside.)

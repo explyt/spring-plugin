@@ -148,6 +148,7 @@ This plugin uses JCEF for the OpenAPI/Swagger preview (`OpenApiCefBrowser`) and 
 - `ToolWindowFactory` → implement `DumbAware` if content does not need indexes.
 - `Content.setDisposer()` for tab resources.
 - `canCloseContents=true` required before `Content.setCloseable(true)`.
+- `scheduleExternalViewStructureUpdate` is dropped (not queued) while the tool window is hidden; pass a real `ProjectNode` to `detachProject` for synchronous removal, and verify tree state with the window both visible and hidden.
 
 ### 12. DialogWrapper rules
 
