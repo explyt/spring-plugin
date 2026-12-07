@@ -33,7 +33,6 @@ import com.intellij.codeInsight.navigation.NavigationGutterIconBuilder
 import com.intellij.openapi.editor.markup.GutterIconRenderer
 import com.intellij.openapi.util.NotNullLazyValue
 import com.intellij.psi.*
-import com.intellij.psi.util.InheritanceUtil
 import org.jetbrains.uast.*
 import java.util.function.Supplier
 
@@ -60,7 +59,9 @@ class SpringBeanLineMarkerProviderNativeLibrary : RelatedItemLineMarkerProvider(
             processFields(uClass, result, beanSupplier)
             return
         }
-        val contextBean = libraryBeans.find { isContextClass(it, uClass) }
+        val contextBean = psiClass.qualifiedName?.let { targetQualifiedName ->
+            libraryBeans.find { isContextClass(it, targetQualifiedName) }
+        }
 
         if (contextBean?.psiMember is PsiMethod) {
             addMethodBeanDeclaration(contextBean, result, element)
@@ -79,16 +80,9 @@ class SpringBeanLineMarkerProviderNativeLibrary : RelatedItemLineMarkerProvider(
         processFields(uClass, result) { libraryBeans }
     }
 
-    private fun isContextClass(it: PsiBean, uClass: UClass): Boolean {
-        val targetQualifiedName = uClass.javaPsi.qualifiedName ?: return false
-        val psiClass = it.psiClass
-        if (psiClass.qualifiedName == targetQualifiedName) {
-            return true;
-        }
-        if (it.isMember() && it.psiMember.containingClass?.qualifiedName == targetQualifiedName) {
-            return true;
-        }
-        return !psiClass.isInterface && InheritanceUtil.isInheritor(psiClass, targetQualifiedName)
+    private fun isContextClass(bean: PsiBean, targetQualifiedName: String): Boolean {
+        return bean.psiClass.qualifiedName == targetQualifiedName ||
+            (bean.isMember() && bean.psiMember.containingClass?.qualifiedName == targetQualifiedName)
     }
 
     private fun processFields(
