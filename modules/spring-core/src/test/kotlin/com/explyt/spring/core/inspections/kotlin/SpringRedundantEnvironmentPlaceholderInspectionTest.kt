@@ -92,8 +92,67 @@ abstract class RedundantEnvironmentPlaceholderInspectionTestCase : ExplytInspect
         assertHighlighted("\${EXPLYT_SERVER_MAXSIZE:", "}")
     }
 
-    fun testUnderscoreInPlaceOfRemovedHyphenIsNotReported() {
-        assertNegative("explyt.server.max-size", placeholder("EXPLYT_SERVER_MAX_SIZE", "16"))
+    fun testLegacyUnderscoreInPlaceOfRemovedHyphenIsReportedAndFixed() {
+        configure("explyt.server.max-size" to placeholder("EXPLYT_SERVER_MAX_SIZE", "16"))
+        val problems = assertHighlighted("\${EXPLYT_SERVER_MAX_SIZE:", "}")
+        val problem = problems.firstOrNull { !it.fixes.isNullOrEmpty() }
+        assertNotNull("a legacy placeholder with a literal default has a batch fix", problem)
+        val fixes = problem!!.fixes!!
+        assertEquals(1, fixes.size)
+        WriteCommandAction.runWriteCommandAction(project) {
+            fixes.single().applyFix(project, problem)
+        }
+        PsiDocumentManager.getInstance(project).commitAllDocuments()
+        myFixture.checkResult(configuration("explyt.server.max-size" to "16"))
+    }
+
+    fun testLegacyHyphenToUnderscoreNameIsReportedAndFixed() {
+        configure("explyt.server.read-timeout" to placeholder("EXPLYT_SERVER_READ_TIMEOUT", "16"))
+        val problems = assertHighlighted("\${EXPLYT_SERVER_READ_TIMEOUT:", "}")
+        val problem = problems.firstOrNull { !it.fixes.isNullOrEmpty() }
+        assertNotNull("a legacy placeholder with a literal default has a batch fix", problem)
+        val fixes = problem!!.fixes!!
+        assertEquals(1, fixes.size)
+        WriteCommandAction.runWriteCommandAction(project) {
+            fixes.single().applyFix(project, problem)
+        }
+        PsiDocumentManager.getInstance(project).commitAllDocuments()
+        myFixture.checkResult(configuration("explyt.server.read-timeout" to "16"))
+    }
+
+    fun testCodeCleanupReplacesLegacyHyphenToUnderscorePlaceholder() {
+        configure("explyt.server.read-timeout" to placeholder("EXPLYT_SERVER_READ_TIMEOUT", "16"))
+        assertHighlighted("\${EXPLYT_SERVER_READ_TIMEOUT:", "}")
+        runCodeCleanup()
+        myFixture.checkResult(configuration("explyt.server.read-timeout" to "16"))
+    }
+
+    fun testLegacyUnderscoreKeySegmentIsReportedAndFixed() {
+        configure("explyt.server.read_timeout" to placeholder("EXPLYT_SERVER_READ_TIMEOUT", "16"))
+        val problems = assertHighlighted("\${EXPLYT_SERVER_READ_TIMEOUT:", "}")
+        val problem = problems.firstOrNull { !it.fixes.isNullOrEmpty() }
+        assertNotNull("a legacy placeholder with a literal default has a batch fix", problem)
+        val fixes = problem!!.fixes!!
+        assertEquals(1, fixes.size)
+        WriteCommandAction.runWriteCommandAction(project) {
+            fixes.single().applyFix(project, problem)
+        }
+        PsiDocumentManager.getInstance(project).commitAllDocuments()
+        myFixture.checkResult(configuration("explyt.server.read_timeout" to "16"))
+    }
+
+    fun testUnrelatedShortenedLegacyAliasIsNotReported() {
+        configure(
+            "explyt.server.read-timeout" to placeholder("EXPLYT_READ_TIMEOUT", "30s"),
+            "explyt.server.max-size" to placeholder("EXPLYT_SERVER_MAX_SIZE", "16"),
+        )
+        assertHighlighted("\${EXPLYT_SERVER_MAX_SIZE:", "}")
+    }
+
+    fun testCamelCaseLegacyNameEqualsCanonicalAndIsReportedOnce() {
+        assertEquals("EXPLYT_READTIMEOUT", PropertyUtil.toSystemEnvironmentForm("explyt.readTimeout"))
+        configure("explyt.readTimeout" to placeholder("EXPLYT_READTIMEOUT", "30s"))
+        assertHighlighted("\${EXPLYT_READTIMEOUT:", "}")
     }
 
     fun testPlaceholderWithoutDefaultIsGreyButHasNoFix() {
@@ -230,6 +289,21 @@ abstract class RedundantEnvironmentPlaceholderInspectionTestCase : ExplytInspect
 
 class SpringRedundantEnvironmentPlaceholderYamlInspectionTest : RedundantEnvironmentPlaceholderInspectionTestCase() {
     override val fileName = "application.yml"
+
+    fun testLegacyDurationDefaultIsHighlightedWithoutFix() {
+        configure("explyt.server.read-timeout" to placeholder("EXPLYT_SERVER_READ_TIMEOUT", "30s"))
+        val problems = assertHighlighted("\${EXPLYT_SERVER_READ_TIMEOUT:", "}")
+        assertTrue(
+            "a duration-like default is not allow-listed for YAML fixes",
+            problems.all { it.fixes.isNullOrEmpty() },
+        )
+        myFixture.editor.caretModel.moveToOffset(myFixture.file.text.indexOf("\${") + 3)
+        assertEquals(
+            "a duration-like default has no editor fix",
+            emptyList<Any>(),
+            myFixture.getAllQuickFixes(),
+        )
+    }
 
     fun testQuotedYamlDefaultsAreHighlightedWithoutFixes() {
         assertDefaultsAreHighlightedWithoutFixes("'a b'", "\"x\"")

@@ -15,6 +15,7 @@ import com.explyt.spring.core.inspections.quickfix.ReplaceEnvironmentPlaceholder
 import com.explyt.spring.core.util.ConfigurationPlaceholder
 import com.explyt.spring.core.util.PropertyUtil
 import com.explyt.spring.core.util.PropertyUtil.propertyValuePsiElement
+import com.explyt.spring.core.util.SpringBootUtil
 import com.explyt.spring.core.util.SpringCoreUtil
 import com.intellij.codeHighlighting.HighlightDisplayLevel
 import com.intellij.codeInspection.InspectionManager
@@ -46,6 +47,7 @@ class SpringRedundantEnvironmentPlaceholderInspection : SpringBaseLocalInspectio
             is YAMLFile -> YamlPropertySource(file).properties
             else -> return ProblemDescriptor.EMPTY_ARRAY
         }
+        val legacyNamesSupported = SpringBootUtil.isAtLeastSpringBoot2(file)
         return properties.flatMap { property ->
             ProgressManager.checkCanceled()
             val key = property.key
@@ -57,7 +59,10 @@ class SpringRedundantEnvironmentPlaceholderInspection : SpringBaseLocalInspectio
             val valueRange = ElementManipulators.getValueTextRange(element)
             val placeholder = ConfigurationPlaceholder.parse(valueRange.substring(element.text))
                 ?: return@flatMap emptyList()
-            if (placeholder.name != PropertyUtil.toSystemEnvironmentForm(key)) return@flatMap emptyList()
+            val matchesCanonical = placeholder.name == PropertyUtil.toSystemEnvironmentForm(key)
+            val matchesLegacy = legacyNamesSupported &&
+                placeholder.name == PropertyUtil.toLegacySystemEnvironmentForm(key)
+            if (!matchesCanonical && !matchesLegacy) return@flatMap emptyList()
             val fixes = if (placeholder.replacementDefault(file) != null) {
                 arrayOf<LocalQuickFix>(ReplaceEnvironmentPlaceholderWithDefaultQuickFix())
             } else emptyArray()
