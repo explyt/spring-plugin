@@ -7,18 +7,14 @@ package com.explyt.spring.test
 
 import com.intellij.codeInspection.GlobalInspectionTool
 import com.intellij.codeInspection.LocalInspectionTool
+import com.intellij.openapi.application.AccessToken
 import com.intellij.openapi.module.Module
 import com.intellij.openapi.projectRoots.JavaSdk
 import com.intellij.openapi.projectRoots.Sdk
 import com.intellij.openapi.roots.ContentEntry
 import com.intellij.openapi.roots.ModifiableRootModel
 import com.intellij.pom.java.LanguageLevel
-import com.intellij.openapi.application.AccessToken
-import com.intellij.testFramework.IdeaTestUtil
-import com.intellij.testFramework.JavaInspectionTestCase
-import com.intellij.testFramework.LightProjectDescriptor
-import com.intellij.testFramework.LoggedErrorProcessor
-import com.intellij.testFramework.TestDataPath
+import com.intellij.testFramework.*
 
 private const val TEST_DATA_PATH = "testdata/inspection/"
 
@@ -91,7 +87,7 @@ abstract class ExplytInspectionBaseTestCase : JavaInspectionTestCase() {
             super.configureModule(module, model, contentEntry)
 
             libraries.forEach {
-                addFromMaven(model, it.mavenCoordinates, it.includeTransitiveDependencies)
+                addFromMaven(model, it.mavenCoordinates, it.includeTransitiveDependencies, withSources = it.withSources)
             }
         }
     }

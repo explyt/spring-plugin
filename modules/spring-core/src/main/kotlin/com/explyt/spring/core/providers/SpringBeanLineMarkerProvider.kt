@@ -28,6 +28,7 @@ import com.explyt.util.ExplytPsiUtil.isAnnotatedBy
 import com.explyt.util.ExplytPsiUtil.isFinal
 import com.explyt.util.ExplytPsiUtil.isMetaAnnotatedBy
 import com.explyt.util.ExplytPsiUtil.isPrivate
+import com.explyt.util.ModuleUtil
 import com.intellij.codeInsight.AnnotationUtil
 import com.intellij.codeInsight.daemon.LineMarkerInfo
 import com.intellij.codeInsight.daemon.RelatedItemLineMarkerInfo
@@ -54,15 +55,14 @@ import org.jetbrains.uast.*
 import java.util.regex.Pattern
 
 class SpringBeanLineMarkerProvider : RelatedItemLineMarkerProvider() {
+
     override fun collectSlowLineMarkers(
         elements: MutableList<out PsiElement>,
         result: MutableCollection<in LineMarkerInfo<*>>
     ) {
         if (PluginIds.SPRING_JB.isEnabledWithUltimate()) return
-        val module = getModule(elements)
-        if (module == null) {
-            SpringBeanLineMarkerProviderNativeLibrary().collectSlowLineMarkers(elements, result)
-        } else if (isExternalProjectExist(elements)) {
+        ModuleUtil.findModuleForPsiElement(elements) ?: return
+        if (isExternalProjectExist(elements)) {
             SpringBeanLineMarkerProviderNative().collectSlowLineMarkers(elements, result)
         } else {
             super.collectSlowLineMarkers(elements, result)
@@ -72,11 +72,6 @@ class SpringBeanLineMarkerProvider : RelatedItemLineMarkerProvider() {
     private fun isExternalProjectExist(elements: MutableList<out PsiElement>): Boolean {
         val project = elements.firstOrNull()?.project ?: return false
         return SpringSearchServiceFacade.isExternalProjectExist(project)
-    }
-
-    private fun getModule(elements: MutableList<out PsiElement>): Module? {
-        return elements.firstOrNull()
-            ?.let { ModuleUtilCore.findModuleForPsiElement(it) }
     }
 
     override fun collectNavigationMarkers(

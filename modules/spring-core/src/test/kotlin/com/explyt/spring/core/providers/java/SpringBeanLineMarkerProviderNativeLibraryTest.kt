@@ -5,166 +5,149 @@
 
 package com.explyt.spring.core.providers.java
 
-import com.explyt.spring.core.SpringCoreClasses
 import com.explyt.spring.core.SpringIcons
-import com.explyt.spring.core.externalsystem.model.SpringBeanData
-import com.explyt.spring.core.externalsystem.model.SpringBeanType
-import com.explyt.spring.core.externalsystem.utils.Constants.SYSTEM_ID
-import com.explyt.spring.core.providers.SpringBeanLineMarkerProviderNativeLibrary
-import com.explyt.spring.core.service.NativeSearchService
-import com.explyt.spring.core.tracker.ModificationTrackerManager
-import com.explyt.spring.core.util.SpringCoreUtil
 import com.explyt.spring.test.ExplytJavaLightTestCase
 import com.explyt.spring.test.TestLibrary
-import com.explyt.spring.test.util.TestCompiledLibrary
-import com.intellij.codeInsight.daemon.RelatedItemLineMarkerInfo
-import com.intellij.openapi.externalSystem.model.DataNode
-import com.intellij.openapi.externalSystem.model.ProjectKeys
-import com.intellij.openapi.externalSystem.model.internal.InternalExternalProjectInfo
-import com.intellij.openapi.externalSystem.model.project.ProjectData
-import com.intellij.openapi.externalSystem.service.project.manage.ExternalProjectsManagerImpl
+import com.explyt.spring.test.util.SpringGutterTestUtil.getAllBeanGuttersByIcon
+import com.explyt.spring.test.util.SpringGutterTestUtil.getGutterTargetsStrings
+import com.explyt.util.ModuleUtil
+import com.intellij.codeInsight.daemon.GutterMark
+import com.intellij.codeInsight.daemon.LineMarkerInfo
+import com.intellij.openapi.module.ModuleUtilCore
 import com.intellij.openapi.roots.ProjectFileIndex
+import com.intellij.psi.JavaPsiFacade
 import com.intellij.psi.PsiClass
-import com.intellij.psi.PsiJavaFile
-import com.intellij.psi.PsiMethod
+import com.intellij.psi.PsiElement
+import com.intellij.psi.search.GlobalSearchScope
+
+/**
+ * Without an external (native) Spring model, library beans are found by PSI search in the library scope of the
+ * module that depends on the library. Uses real Spring sources from the attached `-sources.jar`.
+ */
+private val BEAN_ICONS = setOf(SpringIcons.SpringBean, SpringIcons.springBeanInactive, SpringIcons.SpringBeanDependencies)
 
 class SpringBeanLineMarkerProviderNativeLibraryTest : ExplytJavaLightTestCase() {
-    override val libraries: Array<TestLibrary> = arrayOf(TestLibrary.springContext_6_0_7)
+    override val libraries: Array<TestLibrary> = arrayOf(TestLibrary.springContextWithSources_6_0_7)
 
-    fun testPlainBeanClassNavigatesToFactoryMethodFromClassIdentifier() {
-        withLibraryBeans("derivedBean") { file ->
-            assertFactoryNavigation(file.classes.single { it.name == "DerivedBean" }, "derivedBean")
-        }
+    fun testBeanMethodGutterInLibraryConfiguration() {
+        val sourceClass = librarySourceClass("org.springframework.scheduling.annotation.ProxyAsyncConfiguration")
+        val virtualFile = sourceClass.containingFile.virtualFile
+
+        assertTrue(
+            "the class must come from library sources",
+            ProjectFileIndex.getInstance(project).isInLibrarySource(virtualFile)
+        )
+        assertNull(
+            "library PSI must have no module, otherwise the provider is skipped",
+            ModuleUtilCore.findModuleForPsiElement(checkNotNull(sourceClass.nameIdentifier))
+        )
+        assertNotNull(
+            "the module depending on the library must be found, otherwise PSI library search is not used",
+            ModuleUtil.findByPsiElement(sourceClass)
+        )
+
+        myFixture.configureFromExistingVirtualFile(virtualFile)
+        myFixture.doHighlighting()
+
+        val beanMarkerElements = getAllBeanGuttersByIcon(myFixture, SpringIcons.SpringBean)
+            .mapNotNull { markerElement(it)?.text }
+        assertContainsElements(beanMarkerElements, "asyncAdvisor")
     }
 
-    fun testFactoryContainingClassNavigatesToFactoryMethodFromClassIdentifier() {
-        withLibraryBeans("derivedBean") { file ->
-            assertFactoryNavigation(file.classes.single { it.name == "LibraryConfiguration" }, "derivedBean")
-        }
+    /**
+     * Only the library-bean branch knows that `AsyncAnnotationBeanPostProcessor` is produced by
+     * `ProxyAsyncConfiguration.asyncAdvisor()`: the fallback without library beans adds no marker to a plain class.
+     */
+    fun testBeanClassNavigatesToLibraryFactoryMethod() {
+        val sourceClass = librarySourceClass("org.springframework.scheduling.annotation.AsyncAnnotationBeanPostProcessor")
+
+        myFixture.configureFromExistingVirtualFile(sourceClass.containingFile.virtualFile)
+        myFixture.doHighlighting()
+
+        val classIdentifier = checkNotNull(sourceClass.nameIdentifier)
+        val dependencyGutter = getAllBeanGuttersByIcon(myFixture, SpringIcons.SpringBeanDependencies)
+            .single { markerElement(it) == classIdentifier }
+        assertEquals(listOf("asyncAdvisor()"), getGutterTargetsStrings(dependencyGutter))
     }
 
-    fun testUnregisteredSuperclassHasNoActiveOrDependencyMarker() {
-        withLibraryBeans("derivedBean") { file ->
-            val baseClass = file.classes.single { it.name == "BaseBean" }
-            val markers = collectClassMarkers(baseClass).mapNotNull { it.createGutterRenderer()?.icon }
-            val beanMarkers = markers.mapNotNull {
-                when (it) {
-                    SpringIcons.SpringBean -> "active"
-                    SpringIcons.SpringBeanDependencies -> "dependency"
-                    else -> null
-                }
-            }
-            assertEquals("An unregistered superclass must not be marked as a native bean", emptyList<String>(), beanMarkers)
-        }
-    }
+    /**
+     * A class found among library beans gets the active bean icon even without `@Component`: `contextBean != null`
+     * is what switches `addContextBean` from the inactive to the active icon.
+     */
+    fun testBeanClassFromLibraryBeanMethodHasActiveBeanGutter() {
+        val sourceClass = librarySourceClass("org.springframework.scheduling.annotation.AsyncAnnotationBeanPostProcessor")
 
-    fun testExactBaseFactoryWinsOverEarlierSubclassFactory() {
-        withLibraryBeans("derivedBean", "baseBean") { file ->
-            assertFactoryNavigation(file.classes.single { it.name == "BaseBean" }, "baseBean")
-        }
-    }
+        myFixture.configureFromExistingVirtualFile(sourceClass.containingFile.virtualFile)
+        myFixture.doHighlighting()
 
-    private fun assertFactoryNavigation(psiClass: PsiClass, factoryName: String) {
-        val identifier = checkNotNull(psiClass.nameIdentifier)
-        val markers = collectClassMarkers(psiClass)
-        val activeMarker = markers.single {
-            it.createGutterRenderer()?.icon == SpringIcons.SpringBean &&
-                (it.element === identifier || it.element === psiClass)
-        }
-        val dependencyMarker = markers.single { it.createGutterRenderer()?.icon == SpringIcons.SpringBeanDependencies }
-        assertSame(identifier, activeMarker.element)
-        assertSame(identifier, dependencyMarker.element)
-        assertEquals(
-            "The dependency marker must navigate to the correct factory",
-            listOf("nativelibrary.LibraryConfiguration.$factoryName"),
-            dependencyMarker.createGotoRelatedItems().map {
-                val method = it.element as PsiMethod
-                "${method.containingClass?.qualifiedName}.${method.name}"
-            }
+        val classIdentifier = checkNotNull(sourceClass.nameIdentifier)
+        val beanGutters = getAllBeanGuttersByIcon(myFixture, SpringIcons.SpringBean)
+        assertTrue(beanGutters.any { markerElement(it) == classIdentifier })
+        assertTrue(
+            "a known library bean must not be shown as inactive",
+            myFixture.findAllGutters().none { it.icon == SpringIcons.springBeanInactive }
         )
     }
 
-    private fun collectClassMarkers(psiClass: PsiClass): List<RelatedItemLineMarkerInfo<*>> {
-        val markers = mutableListOf<RelatedItemLineMarkerInfo<*>>()
-        SpringBeanLineMarkerProviderNativeLibrary()
-            .collectNavigationMarkers(listOf(checkNotNull(psiClass.nameIdentifier)), markers, false)
-        return markers
+    /**
+     * The class declares no `@Bean` methods, so `processMethodsNative` stops after the constructor and no
+     * member of the class gets a bean marker: everything stays on the class identifier.
+     */
+    fun testBeanClassWithoutBeanMethodsHasMarkersOnlyOnClassIdentifier() {
+        val sourceClass = librarySourceClass("org.springframework.scheduling.annotation.AsyncAnnotationBeanPostProcessor")
+
+        myFixture.configureFromExistingVirtualFile(sourceClass.containingFile.virtualFile)
+        myFixture.doHighlighting()
+
+        val classIdentifier = checkNotNull(sourceClass.nameIdentifier)
+        val beanGutterElements = myFixture.findAllGutters()
+            .filter { it.icon in BEAN_ICONS }
+            .map { markerElement(it) }
+        assertNotEmpty(beanGutterElements)
+        assertTrue(
+            "unexpected bean markers on members: ${beanGutterElements.filter { it != classIdentifier }.map { it?.text }}",
+            beanGutterElements.all { it == classIdentifier }
+        )
     }
 
-    private fun withLibraryBeans(vararg factoryNames: String, assertions: (PsiJavaFile) -> Unit) {
-        val relativePath = "nativelibrary/LibraryConfiguration.java"
-        val library = TestCompiledLibrary.attach(
-            myFixture.module, testRootDisposable, "native-library-markers",
-            mapOf(relativePath to """
-                package nativelibrary;
+    /**
+     * `ProxyAsyncConfiguration` is itself a component bean (its `psiMember` is the class), so the class gets the
+     * active bean icon but no "declared by factory method" marker.
+     */
+    fun testComponentLibraryClassHasNoFactoryMethodMarker() {
+        val sourceClass = librarySourceClass("org.springframework.scheduling.annotation.ProxyAsyncConfiguration")
 
-                import ${SpringCoreClasses.BEAN};
-                import ${SpringCoreClasses.CONFIGURATION};
+        myFixture.configureFromExistingVirtualFile(sourceClass.containingFile.virtualFile)
+        myFixture.doHighlighting()
 
-                @Configuration
-                public class LibraryConfiguration {
-                    @Bean
-                    public DerivedBean derivedBean() { return new DerivedBean(); }
-
-                    @Bean
-                    public BaseBean baseBean() { return new BaseBean(); }
-                }
-
-                class BaseBean {}
-                class DerivedBean extends BaseBean {}
-            """.trimIndent())
+        val classIdentifier = checkNotNull(sourceClass.nameIdentifier)
+        assertTrue(getAllBeanGuttersByIcon(myFixture, SpringIcons.SpringBean).any { markerElement(it) == classIdentifier })
+        assertTrue(
+            myFixture.findAllGutters()
+                .none { it.icon == SpringIcons.SpringBeanDependencies && markerElement(it) == classIdentifier }
         )
-        val file = library.attachSources(myFixture.module, relativePath) as PsiJavaFile
-        assertTrue("The marker input must be attached library source", ProjectFileIndex.getInstance(project).isInLibrarySource(file.virtualFile))
-        val configurationClass = file.classes.single { it.name == "LibraryConfiguration" }
-        val baseClass = file.classes.single { it.name == "BaseBean" }
-        val derivedClass = file.classes.single { it.name == "DerivedBean" }
-        assertTrue("BaseBean must be eligible for a marker", SpringCoreUtil.isSpringBeanCandidateClass(baseClass))
-        assertFalse("BaseBean must not independently qualify as a component", SpringCoreUtil.isComponentCandidate(baseClass))
-        assertEquals(baseClass.qualifiedName, derivedClass.superClass?.qualifiedName)
+    }
 
-        val projectPath = file.virtualFile.parent.path
-        val projectNode = DataNode(
-            ProjectKeys.PROJECT, ProjectData(SYSTEM_ID, "Native library marker test", projectPath, projectPath), null
-        )
-        val factoryMethods = factoryNames.map { configurationClass.findMethodsByName(it, false).single() }
-        val productNames = factoryNames.map {
-            when (it) {
-                "derivedBean" -> derivedClass.qualifiedName
-                "baseBean" -> baseClass.qualifiedName
-                else -> error("Unknown fixture factory: $it")
-            }
-        }
-        factoryMethods.zip(productNames).forEach { (factoryMethod, productName) ->
-            projectNode.createChild(
-                SpringBeanData.KEY,
-                SpringBeanData(
-                    beanName = factoryMethod.name,
-                    className = checkNotNull(configurationClass.qualifiedName),
-                    scope = "singleton",
-                    methodName = factoryMethod.name,
-                    methodType = productName,
-                    type = SpringBeanType.METHOD,
-                    primary = false,
-                    rootBean = true,
-                    projectBean = false
-                )
-            )
-        }
+    /**
+     * A library class that is neither a known library bean nor a component candidate returns early:
+     * `contextBean == null && !isComponentCandidate`.
+     */
+    fun testNonBeanLibraryClassHasNoBeanGutters() {
+        val sourceClass = librarySourceClass("org.springframework.scheduling.annotation.AsyncResult")
 
-        val externalProjects = ExternalProjectsManagerImpl.getInstance(project)
-        val tracker = ModificationTrackerManager.getInstance(project).getExternalSystemTracker()
-        try {
-            externalProjects.updateExternalProjectData(InternalExternalProjectInfo(SYSTEM_ID, projectPath, projectNode))
-            tracker.incModificationCount()
+        myFixture.configureFromExistingVirtualFile(sourceClass.containingFile.virtualFile)
+        myFixture.doHighlighting()
 
-            val libraryBeans = NativeSearchService.getInstance(project).getAllProjectNodesLibraryBeans()
-            assertEquals("Resolved factory order", factoryNames.toList(), libraryBeans.map { (it.psiMember as PsiMethod).name })
-            assertEquals("Resolved product types in factory order", productNames, libraryBeans.map { it.psiClass.qualifiedName })
-            assertions(file)
-        } finally {
-            externalProjects.forgetExternalProjectData(SYSTEM_ID, projectPath)
-            tracker.incModificationCount()
-        }
+        assertEmpty(myFixture.findAllGutters().filter { it.icon in BEAN_ICONS })
+    }
+
+    private fun markerElement(gutter: GutterMark): PsiElement? =
+        (gutter as? LineMarkerInfo.LineMarkerGutterIconRenderer<*>)?.lineMarkerInfo?.element
+
+    private fun librarySourceClass(fqn: String): PsiClass {
+        val compiledClass = JavaPsiFacade.getInstance(project).findClass(fqn, GlobalSearchScope.allScope(project))
+            ?: throw AssertionError("$fqn must be on the classpath")
+        return compiledClass.navigationElement as? PsiClass
+            ?: throw AssertionError("$fqn must navigate to source PSI; sources jar is not attached")
     }
 }

@@ -11,10 +11,7 @@ import com.explyt.spring.core.SpringCoreClasses
 import com.explyt.spring.core.SpringIcons
 import com.explyt.spring.core.providers.SpringBeanLineMarkerProvider.Companion.isAutowiredFieldExpression
 import com.explyt.spring.core.providers.SpringBeanLineMarkerProvider.Companion.isAutowiredMethodExpression
-import com.explyt.spring.core.service.NativeSearchService
-import com.explyt.spring.core.service.PsiBean
-import com.explyt.spring.core.service.SpringSearchService
-import com.explyt.spring.core.service.SpringSearchUtils
+import com.explyt.spring.core.service.*
 import com.explyt.spring.core.statistic.StatisticActionId
 import com.explyt.spring.core.statistic.StatisticService
 import com.explyt.spring.core.util.InjectionConstructors
@@ -27,6 +24,8 @@ import com.explyt.util.ExplytKotlinUtil.mapToSet
 import com.explyt.util.ExplytPsiUtil.allSupers
 import com.explyt.util.ExplytPsiUtil.isAnnotatedBy
 import com.explyt.util.ExplytPsiUtil.isMetaAnnotatedBy
+import com.explyt.util.ModuleUtil
+import com.intellij.codeInsight.daemon.LineMarkerInfo
 import com.intellij.codeInsight.daemon.RelatedItemLineMarkerInfo
 import com.intellij.codeInsight.daemon.RelatedItemLineMarkerProvider
 import com.intellij.codeInsight.navigation.NavigationGutterIconBuilder
@@ -38,6 +37,15 @@ import java.util.function.Supplier
 
 class SpringBeanLineMarkerProviderNativeLibrary : RelatedItemLineMarkerProvider() {
 
+    override fun collectSlowLineMarkers(
+        elements: MutableList<out PsiElement>,
+        result: MutableCollection<in LineMarkerInfo<*>>
+    ) {
+        if (ModuleUtil.findModuleForPsiElement(elements) == null) {
+            super.collectSlowLineMarkers(elements, result)
+        }
+    }
+
     override fun collectNavigationMarkers(
         element: PsiElement,
         result: MutableCollection<in RelatedItemLineMarkerInfo<*>>
@@ -47,7 +55,8 @@ class SpringBeanLineMarkerProviderNativeLibrary : RelatedItemLineMarkerProvider(
         if (!isSpringBeanCandidateClass(psiClass)) return
         val isComponentCandidate = isComponentCandidate(psiClass)
         val project = element.project
-        val libraryBeans = NativeSearchService.getInstance(project).getAllProjectNodesLibraryBeans()
+        val module = ModuleUtil.findByPsiElement(psiClass)
+        val libraryBeans = SpringSearchServiceFacade.getInstance(project).searchLibraryBeans(module)
         if (libraryBeans.isEmpty()) {
             val beanSupplier = { SpringSearchService.getInstance(project).getAllActiveBeans().toList() }
             if (AbstractComponentLineMarker.isAbstractComponent(psiClass)) {

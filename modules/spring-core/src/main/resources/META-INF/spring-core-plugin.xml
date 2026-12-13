@@ -795,6 +795,8 @@
         <codeInsight.lineMarkerProvider language="UAST"
                                         implementationClass="com.explyt.spring.core.providers.SpringBeanLineMarkerProvider"/>
         <codeInsight.lineMarkerProvider language="UAST"
+                                        implementationClass="com.explyt.spring.core.providers.SpringBeanLineMarkerProviderNativeLibrary"/>
+        <codeInsight.lineMarkerProvider language="UAST"
                                         implementationClass="com.explyt.spring.core.providers.SpringAutoConfigurationLineMarkerProvider"/>
         <codeInsight.lineMarkerProvider language="UAST"
                                         implementationClass="com.explyt.spring.core.providers.EventListenerLineMarkerProvider"/>
