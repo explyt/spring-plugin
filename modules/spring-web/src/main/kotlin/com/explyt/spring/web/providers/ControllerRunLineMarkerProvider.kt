@@ -11,6 +11,7 @@ import com.explyt.spring.web.SpringWebClasses
 import com.explyt.spring.web.util.HandlerMethods
 import com.explyt.spring.web.editor.openapi.OpenApiUtils
 import com.explyt.spring.web.editor.openapi.OpenApiUtils.isAbsolutePath
+import com.explyt.spring.web.inspections.quickfix.AddEndpointToOpenApiIntention.EndpointInfo
 import com.explyt.spring.web.util.SpringWebUtil
 import com.explyt.util.ExplytPsiUtil.isMetaAnnotatedBy
 import com.intellij.codeInsight.AnnotationUtil
@@ -18,6 +19,7 @@ import com.intellij.execution.lineMarker.RunLineMarkerContributor
 import com.intellij.icons.AllIcons
 import com.intellij.openapi.module.ModuleUtilCore
 import com.intellij.psi.PsiElement
+import com.intellij.psi.SmartPointerManager
 import org.jetbrains.uast.UClass
 import org.jetbrains.uast.getUParentForIdentifier
 
@@ -30,11 +32,23 @@ class ControllerRunLineMarkerProvider : RunLineMarkerContributor() {
 
         if (!SpringWebUtil.isSpringWebProject(psiElement.project)) return null
 
-        val module = ModuleUtilCore.findModuleForPsiElement(psiElement) ?: return null
+        if (ModuleUtilCore.findModuleForPsiElement(psiElement) == null) return null
+        if (!SpringWebUtil.isRequestHandlerClass(psiClass)) return null
 
-        val isController = psiClass.isMetaAnnotatedBy(SpringWebClasses.CONTROLLER)
+        val pointer = SmartPointerManager.createPointer(psiElement)
+        return Info(
+            AllIcons.RunConfigurations.TestState.Run,
+            arrayOf(RunInSwaggerAction { pointer.element?.takeIf { it.isValid }?.let(::resolvePreview) }),
+            { SpringWebBundle.message("explyt.web.run.linemarker.swagger.title") }
+        )
+    }
+
+    private fun resolvePreview(element: PsiElement): Pair<List<EndpointInfo>, List<String>>? {
+        val uClass = getUParentForIdentifier(element) as? UClass ?: return null
+        val psiClass = uClass.javaPsi
+        val module = ModuleUtilCore.findModuleForPsiElement(element) ?: return null
+        if (!SpringWebUtil.isRequestHandlerClass(psiClass)) return null
         val isFeignClient = psiClass.isMetaAnnotatedBy(SpringWebClasses.FEIGN_CLIENT)
-        if (!isController && !isFeignClient) return null
         val requestMappingMah = MetaAnnotationsHolder.of(module, SpringWebClasses.REQUEST_MAPPING)
 
         val prefixes = HandlerMethods.requestMappingPrefixes(psiClass, requestMappingMah)
@@ -52,11 +66,7 @@ class ControllerRunLineMarkerProvider : RunLineMarkerContributor() {
             .mapNotNull { SpringWebUtil.getEndpointInfo(it, prefix) }
             .filter { !isAbsolutePath(it.path) }
 
-        return Info(
-            AllIcons.RunConfigurations.TestState.Run,
-            arrayOf(RunInSwaggerAction(endpointInfos, requestMappingServers + feignClientServers)),
-            { SpringWebBundle.message("explyt.web.run.linemarker.swagger.title") }
-        )
+        return endpointInfos to (requestMappingServers + feignClientServers)
     }
 
 }

@@ -8,7 +8,7 @@ package com.explyt.spring.web.providers
 import com.explyt.spring.core.statistic.StatisticActionId
 import com.explyt.spring.core.statistic.StatisticService
 import com.explyt.spring.web.SpringWebBundle
-import com.explyt.spring.web.inspections.quickfix.AddEndpointToOpenApiIntention
+import com.explyt.spring.web.inspections.quickfix.AddEndpointToOpenApiIntention.EndpointInfo
 import com.explyt.spring.web.util.OpenApiFileUtil
 import com.intellij.icons.AllIcons
 import com.intellij.openapi.actionSystem.AnAction
@@ -17,9 +17,10 @@ import com.intellij.openapi.fileEditor.TextEditorWithPreview
 import org.jetbrains.annotations.VisibleForTesting
 
 class RunInSwaggerAction(
-    private val endpointInfos: List<AddEndpointToOpenApiIntention.EndpointInfo>,
-    private val servers: List<String>
+    private val resolvePreview: () -> Pair<List<EndpointInfo>, List<String>>?
 ) : AnAction({ SpringWebBundle.message("explyt.web.run.linemarker.swagger.title") }, AllIcons.RunConfigurations.TestState.Run) {
+    constructor(endpointInfos: List<EndpointInfo>, servers: List<String>) : this({ endpointInfos to servers })
+
     override fun actionPerformed(e: AnActionEvent) {
         val project = e.project ?: return
 
@@ -27,12 +28,11 @@ class RunInSwaggerAction(
 
         OpenApiFileUtil.INSTANCE.createAndShow(
             project,
-            endpointInfos,
-            servers,
-            TextEditorWithPreview.Layout.SHOW_PREVIEW
+            TextEditorWithPreview.Layout.SHOW_PREVIEW,
+            resolvePreview
         )
     }
 
     @VisibleForTesting
-    fun endpoints(): List<AddEndpointToOpenApiIntention.EndpointInfo> = endpointInfos
+    fun endpoints(): List<EndpointInfo> = resolvePreview()?.first.orEmpty()
 }

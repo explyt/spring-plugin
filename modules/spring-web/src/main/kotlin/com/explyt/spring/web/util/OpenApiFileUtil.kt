@@ -112,13 +112,24 @@ class OpenApiFileUtil {
         layout: TextEditorWithPreview.Layout,
         endpointServers: List<String>? = null
     ) {
+        createAndShow(project, layout, { endpointInfos to servers }, endpointServers)
+    }
+
+    internal fun createAndShow(
+        project: Project,
+        layout: TextEditorWithPreview.Layout,
+        resolvePreview: () -> Pair<List<AddEndpointToOpenApiIntention.EndpointInfo>, List<String>>?,
+        endpointServers: List<String>? = null
+    ) {
         ReadAction.nonBlocking(Callable {
+            val (endpointInfos, servers) = resolvePreview() ?: return@Callable null
             buildContent(endpointInfos, servers, endpointServers ?: endpointServersOf(endpointInfos))
         })
             .inSmartMode(project)
             .expireWhen { project.isDisposed }
             .submit(AppExecutorUtil.getAppExecutorService())
             .onSuccess { content ->
+                if (content == null) return@onSuccess
                 AppExecutorUtil.getAppExecutorService().execute {
                     val file = File.createTempFile("openapi-", ".${YAMLFileType.YML.defaultExtension}")
                     file.deleteOnExit()

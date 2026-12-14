@@ -31,6 +31,7 @@ import com.intellij.openapi.module.ModuleUtilCore
 import com.intellij.openapi.progress.ProgressManager
 import com.intellij.psi.PsiElement
 import com.intellij.psi.PsiMethod
+import com.intellij.psi.SmartPointerManager
 import org.jetbrains.uast.UMethod
 import org.jetbrains.uast.getUParentForIdentifier
 
@@ -44,14 +45,32 @@ class EndpointRunLineMarkerProvider : RunLineMarkerContributor() {
         if (!SpringWebUtil.isSpringWebProject(psiElement.project)) return null
         val module = ModuleUtilCore.findModuleForPsiElement(psiElement) ?: return null
 
-        if (!psiMethod.isMetaAnnotatedBy(SpringWebClasses.REQUEST_MAPPING)) {
-            val containingClass = psiMethod.containingClass ?: return null
+        val mappingSource = mappingSourceOf(psiMethod) ?: return null
+        val requestMappingMah = MetaAnnotationsHolder.of(module, SpringWebClasses.REQUEST_MAPPING)
+        if (HandlerMethods.methodMapping(mappingSource, requestMappingMah).firstPathOrNull() == null) return null
+
+        val pointer = SmartPointerManager.createPointer(psiElement)
+        return Info(
+            AllIcons.RunConfigurations.TestState.Run,
+            arrayOf(RunInSwaggerAction { pointer.element?.takeIf { it.isValid }?.let(::resolvePreview) }),
+            { SpringWebBundle.message("explyt.web.run.linemarker.swagger.title") }
+        )
+    }
+
+    private fun mappingSourceOf(method: PsiMethod): PsiMethod? {
+        if (!method.isMetaAnnotatedBy(SpringWebClasses.REQUEST_MAPPING)) {
+            val containingClass = method.containingClass ?: return null
             if (!SpringWebUtil.isRequestHandlerClass(containingClass)) return null
         }
-        val mappingSource = SpringWebUtil.requestMappingSourceOf(psiMethod) ?: return null
+        return SpringWebUtil.requestMappingSourceOf(method)
+    }
 
+    private fun resolvePreview(element: PsiElement): Pair<List<EndpointInfo>, List<String>>? {
+        val uMethod = getUParentForIdentifier(element) as? UMethod ?: return null
+        val psiMethod = uMethod.javaPsi
+        val module = ModuleUtilCore.findModuleForPsiElement(element) ?: return null
+        val mappingSource = mappingSourceOf(psiMethod) ?: return null
         val requestMappingMah = MetaAnnotationsHolder.of(module, SpringWebClasses.REQUEST_MAPPING)
-
         val urlPath = getUrlPath(requestMappingMah, psiMethod, mappingSource) ?: return null
         val path = MappingPathPlaceholders.resolve(module, urlPath)
 
@@ -63,11 +82,7 @@ class EndpointRunLineMarkerProvider : RunLineMarkerContributor() {
 
         val endpointInfo = getEndpointInfo(uMethod, mappingSource, apiPart) ?: return null
 
-        return Info(
-            AllIcons.RunConfigurations.TestState.Run,
-            arrayOf(RunInSwaggerAction(listOf(endpointInfo), listOf(server))),
-            { SpringWebBundle.message("explyt.web.run.linemarker.swagger.title") }
-        )
+        return listOf(endpointInfo) to listOf(server)
     }
 
     private fun getUrlPath(
