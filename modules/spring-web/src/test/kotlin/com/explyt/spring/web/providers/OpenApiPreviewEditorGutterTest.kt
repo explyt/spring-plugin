@@ -8,10 +8,17 @@ package com.explyt.spring.web.providers
 import com.explyt.spring.test.ExplytKotlinLightTestCase
 import com.explyt.spring.test.TestLibrary
 import com.explyt.spring.web.editor.openapi.OpenApiUtils
+import com.explyt.spring.web.service.SpringWebEndpointsSearcher
+import com.intellij.codeInsight.daemon.LineMarkerInfo
+import com.intellij.codeInsight.daemon.LineMarkerProviders
 import com.intellij.execution.lineMarker.RunLineMarkerContributor
 import com.intellij.json.psi.JsonFile
 import com.intellij.json.psi.JsonProperty
+import com.intellij.lang.Language
+import com.intellij.openapi.command.WriteCommandAction
 import com.intellij.openapi.fileEditor.FileEditorProvider
+import com.intellij.psi.PsiClass
+import com.intellij.psi.PsiDocumentManager
 import com.intellij.psi.PsiElement
 import com.intellij.psi.util.PsiTreeUtil
 import com.intellij.testFramework.ExtensionTestUtil
@@ -153,6 +160,174 @@ class OpenApiPreviewEditorGutterTest : ExplytKotlinLightTestCase() {
         )
     }
 
+    fun testRegisteredHttpExchangeSwaggerTracksTheSameActionAfterEdit() {
+        val client = addExchangeClient()
+        val get = methodAnchor(client, "get")
+        val action = registeredSwaggerAction(get)
+        assertEquals(listOf("/api/y" to listOf("GET")), routes(action))
+        assertEquals(listOf("/api/x" to emptyList<String>()), routes(registeredSwaggerAction(methodAnchor(client, "any"))))
+
+        editMapping(get, "\"/y\"", "\"/updated\"")
+
+        assertEquals(listOf("/api/updated" to listOf("GET")), routes(action))
+    }
+
+    fun testRegisteredHttpExchangeNavigationWorksWithoutPreviewEditor() {
+        val client = addExchangeClient()
+        assertNavigation(methodAnchor(client, "get"), "/api/y", listOf("GET"))
+        assertNavigation(methodAnchor(client, "any"), "/api/x", emptyList())
+        maskPreviewEditorProvider()
+        assertNavigation(methodAnchor(client, "get"), "/api/y", listOf("GET"))
+        assertNavigation(methodAnchor(client, "any"), "/api/x", emptyList())
+    }
+
+    fun testRegisteredHttpExchangeSwaggerRequiresPreviewEditor() {
+        val get = methodAnchor(addExchangeClient(), "get")
+        assertEquals(listOf("/api/y" to listOf("GET")), routes(registeredSwaggerAction(get)))
+
+        maskPreviewEditorProvider()
+
+        assertEquals(emptyList<RunInSwaggerAction>(), registeredSwaggerActions(get))
+        assertNavigation(get, "/api/y", listOf("GET"))
+    }
+
+    fun testRegisteredRetrofitNavigationAndSwaggerWithAndWithoutPreviewEditor() {
+        val client = addRetrofitClient()
+        val relative = methodAnchor(client, "relative")
+        val absolute = methodAnchor(client, "absolute")
+        assertNavigation(relative, "/items/{id}", listOf("GET"))
+        assertEquals(emptyList<EndpointIconGutterHandler>(), navigationHandlers(absolute))
+        assertEquals(listOf("/items/{id}" to listOf("GET")), routes(registeredSwaggerAction(relative)))
+        assertEquals(listOf("/v2/items/{id}" to listOf("GET")), routes(registeredSwaggerAction(absolute)))
+
+        maskPreviewEditorProvider()
+
+        assertEquals(emptyList<RunInSwaggerAction>(), registeredSwaggerActions(relative))
+        assertEquals(emptyList<RunInSwaggerAction>(), registeredSwaggerActions(absolute))
+        assertNavigation(relative, "/items/{id}", listOf("GET"))
+    }
+
+    fun testRegisteredRetrofitSwaggerTracksTheSameActionAfterEdit() {
+        val relative = methodAnchor(addRetrofitClient(), "relative")
+        val action = registeredSwaggerAction(relative)
+        assertEquals(listOf("/items/{id}" to listOf("GET")), routes(action))
+
+        editMapping(relative, "\"items/{id}\"", "\"updated/{id}\"")
+
+        assertEquals(listOf("/updated/{id}" to listOf("GET")), routes(action))
+    }
+
+    fun testRegisteredJaxRsMethodSwaggerTracksTheSameActionAfterEdit() {
+        val method = jaxRsResourceMethodName()
+        assertJaxRsApplicationPath()
+        val action = registeredSwaggerAction(method)
+        assertEquals(listOf("/rest/api/vets" to listOf("GET")), routes(action))
+
+        editMapping(method, "\"/vets\"", "\"/updated\"")
+
+        assertEquals(listOf("/rest/api/updated" to listOf("GET")), routes(action))
+    }
+
+    fun testRegisteredJaxRsClassSwaggerTracksTheSameActionAfterEdit() {
+        val method = jaxRsResourceMethodName()
+        assertJaxRsApplicationPath()
+        val action = registeredSwaggerAction(myFixture.findClass("com.example.VetResource").nameIdentifier!!)
+        assertEquals(listOf("/rest/api/vets" to listOf("GET")), routes(action))
+
+        editMapping(method, "\"/vets\"", "\"/updated\"")
+
+        assertEquals(listOf("/rest/api/updated" to listOf("GET")), routes(action))
+    }
+
+    private fun assertJaxRsApplicationPath() {
+        assertEquals("/rest", SpringWebEndpointsSearcher.getInstance(project).getJaxRsApplicationPath(module))
+    }
+
+    private fun registeredSwaggerActions(anchor: PsiElement): List<RunInSwaggerAction> =
+        RunLineMarkerContributor.EXTENSION.allForLanguage(uastLanguage())
+            .flatMap { it.getInfo(anchor)?.actions.orEmpty().filterIsInstance<RunInSwaggerAction>() }
+
+    private fun registeredSwaggerAction(anchor: PsiElement): RunInSwaggerAction {
+        val actions = registeredSwaggerActions(anchor)
+        assertEquals("Registered UAST Run in Swagger actions on ${anchor.text}", 1, actions.size)
+        return actions.single()
+    }
+
+    private fun navigationHandlers(anchor: PsiElement): List<EndpointIconGutterHandler> {
+        val markers = mutableListOf<LineMarkerInfo<*>>()
+        LineMarkerProviders.getInstance().allForLanguage(uastLanguage()).forEach {
+            it.collectSlowLineMarkers(listOf(anchor), markers)
+        }
+        return markers.mapNotNull { it.navigationHandler as? EndpointIconGutterHandler }
+    }
+
+    private fun assertNavigation(anchor: PsiElement, path: String, methods: List<String>) {
+        val handlers = navigationHandlers(anchor)
+        assertEquals("Registered endpoint navigation handlers on ${anchor.text}", 1, handlers.size)
+        val handler = handlers.single()
+        assertEquals(path, handler.endpointInfo.path)
+        assertEquals(methods, handler.endpointInfo.requestMethods)
+        assertTrue(handler.offersOpenApiDescription)
+    }
+
+    private fun uastLanguage(): Language = checkNotNull(Language.findLanguageByID("UAST"))
+
+    private fun routes(action: RunInSwaggerAction): List<Pair<String, List<String>>> =
+        action.endpoints().map { it.path to it.requestMethods }
+
+    private fun methodAnchor(owner: PsiClass, name: String): PsiElement =
+        owner.findMethodsByName(name, false).single().nameIdentifier!!
+
+    private fun editMapping(anchor: PsiElement, old: String, new: String) {
+        val manager = PsiDocumentManager.getInstance(project)
+        val document = checkNotNull(manager.getDocument(anchor.containingFile))
+        val offset = document.text.indexOf(old)
+        assertTrue("Fixture contains $old", offset >= 0)
+        WriteCommandAction.runWriteCommandAction(project) { document.replaceString(offset, offset + old.length, new) }
+        manager.commitDocument(document)
+    }
+
+    private fun addExchangeClient(): PsiClass {
+        myFixture.addFileToProject(
+            "com/example/ExchangeClient.java", """
+            package com.example;
+            import org.springframework.web.service.annotation.HttpExchange;
+
+            @HttpExchange("/api")
+            public interface ExchangeClient {
+                @HttpExchange(value = "/y", method = "GET") String get();
+                @HttpExchange("/x") String any();
+            }
+            """.trimIndent()
+        )
+        return myFixture.findClass("com.example.ExchangeClient")
+    }
+
+    private fun addRetrofitClient(): PsiClass {
+        myFixture.addFileToProject(
+            "retrofit2/http/GET.java", """
+            package retrofit2.http;
+            import java.lang.annotation.*;
+
+            @Target(ElementType.METHOD)
+            @Retention(RetentionPolicy.RUNTIME)
+            public @interface GET { String value() default ""; }
+            """.trimIndent()
+        )
+        myFixture.addFileToProject(
+            "com/example/RetrofitClient.java", """
+            package com.example;
+            import retrofit2.http.GET;
+
+            public interface RetrofitClient {
+                @GET("items/{id}") String relative();
+                @GET("https://example.test/v2/items/{id}") String absolute();
+            }
+            """.trimIndent()
+        )
+        return myFixture.findClass("com.example.RetrofitClient")
+    }
+
     private fun isPreviewEditorRegistered(): Boolean =
         FileEditorProvider.EP_FILE_EDITOR_PROVIDER.extensionList
             .any { it.editorTypeId == OpenApiUtils.OPENAPI_EDITOR_TYPE_ID }
@@ -232,6 +407,21 @@ class OpenApiPreviewEditorGutterTest : ExplytKotlinLightTestCase() {
         jaxRsAnnotation(
             "GET",
             "@Target(ElementType.METHOD) @Retention(RetentionPolicy.RUNTIME) @HttpMethod(\"GET\") public @interface GET {}"
+        )
+        jaxRsAnnotation(
+            "ApplicationPath",
+            "@Target(ElementType.TYPE) @Retention(RetentionPolicy.RUNTIME) public @interface ApplicationPath { String value(); }"
+        )
+        myFixture.addFileToProject("jakarta/ws/rs/core/Application.java", "package jakarta.ws.rs.core; public class Application {}")
+        myFixture.addFileToProject(
+            "com/example/RestApplication.java", """
+            package com.example;
+            import jakarta.ws.rs.ApplicationPath;
+            import jakarta.ws.rs.core.Application;
+
+            @ApplicationPath("/rest")
+            public class RestApplication extends Application {}
+            """.trimIndent()
         )
         myFixture.addFileToProject(
             "com/example/VetResource.java", """
