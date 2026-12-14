@@ -14,17 +14,30 @@ import com.explyt.spring.web.providers.EndpointIconGutterHandler
 import com.explyt.spring.web.providers.EndpointRunLineMarkerProvider
 import com.explyt.spring.web.providers.RunInSwaggerAction
 import com.explyt.spring.web.service.SpringWebEndpointsSearcher
+import com.explyt.spring.web.util.OpenApiFileUtil
 import com.explyt.spring.web.util.SpringWebUtil
 import com.intellij.codeInsight.daemon.LineMarkerInfo
+import com.intellij.notification.Notification
+import com.intellij.notification.NotificationType
+import com.intellij.notification.Notifications
+import com.intellij.openapi.actionSystem.CommonDataKeys
+import com.intellij.openapi.actionSystem.impl.SimpleDataContext
+import com.intellij.openapi.application.impl.NonBlockingReadActionImpl
 import com.intellij.openapi.command.WriteCommandAction
+import com.intellij.openapi.fileEditor.TextEditorWithPreview
 import com.intellij.psi.JavaPsiFacade
 import com.intellij.psi.PsiDocumentManager
 import com.intellij.psi.PsiFile
 import com.intellij.psi.search.GlobalSearchScope
+import com.intellij.testFramework.PlatformTestUtil
+import com.intellij.testFramework.TestActionEvent
 import org.jetbrains.kotlin.psi.KtClass
 import org.jetbrains.kotlin.psi.KtFile
 import org.jetbrains.uast.UMethod
 import org.jetbrains.uast.toUElement
+import java.util.concurrent.CompletableFuture
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.TimeoutException
 
 /**
  * A mapping path holding a property placeholder is registered by Spring with the configured value, so the endpoint
@@ -176,6 +189,61 @@ class MappingPathPlaceholderEndpointTest : ExplytJavaLightTestCase() {
         editMapping(file, "/{code}", "/updated/{code}")
 
         assertEquals(listOf("/d/updated/{code}"), action.endpoints().map { it.path })
+    }
+
+    fun testSwaggerPreviewWaitsForUncommittedMapping() {
+        val file = addController(prefix = "/redirects")
+        val action = handlerSwaggerAction()
+        assertEquals(listOf("/redirects/{code}"), action.endpoints().map { it.path })
+        val documents = PsiDocumentManager.getInstance(project)
+        val document = documents.getDocument(file)!!
+        val offset = document.text.indexOf("/{code}")
+        assertTrue(offset >= 0)
+        WriteCommandAction.runWriteCommandAction(project) { document.insertString(offset, "/updated") }
+        assertFalse(documents.isCommitted(document))
+        val paths = CompletableFuture<List<String>>()
+        OpenApiFileUtil.INSTANCE.createAndShow(project, TextEditorWithPreview.Layout.SHOW_PREVIEW, {
+            paths.complete(action.endpoints().map { it.path })
+            null
+        })
+        try {
+            val prematurePaths = paths.get(500, TimeUnit.MILLISECONDS)
+            fail("Resolved preview before document commit: $prematurePaths")
+        } catch (_: TimeoutException) {
+            assertFalse(documents.isCommitted(document))
+        } finally {
+            documents.commitDocument(document)
+            NonBlockingReadActionImpl.waitForAsyncTaskCompletion()
+            PlatformTestUtil.dispatchAllEventsInIdeEventQueue()
+        }
+        assertEquals(listOf("/redirects/updated/{code}"), paths.get(5, TimeUnit.SECONDS))
+    }
+
+    fun testSwaggerReportsMalformedResolvedMapping() {
+        addConfiguration("application.properties", "app.shortener-path=http:example")
+        addController()
+        val action = handlerSwaggerAction()
+        assertEmpty(action.endpoints())
+        val warnings = mutableListOf<String>()
+        project.messageBus.connect(testRootDisposable).subscribe(Notifications.TOPIC, object : Notifications {
+            override fun notify(notification: Notification) {
+                if (notification.groupId == "com.explyt.spring.notification" && notification.type == NotificationType.WARNING) {
+                    warnings.add(notification.content)
+                    notification.expire()
+                }
+            }
+        })
+        val context = SimpleDataContext.getSimpleContext(CommonDataKeys.PROJECT, project)
+        action.actionPerformed(TestActionEvent.createTestEvent(action, context))
+        NonBlockingReadActionImpl.waitForAsyncTaskCompletion()
+        PlatformTestUtil.dispatchAllEventsInIdeEventQueue()
+        assertEquals(listOf("Cannot open Swagger preview. Check the endpoint mapping and its resolved URL."), warnings)
+    }
+
+    private fun handlerSwaggerAction(): RunInSwaggerAction {
+        val handler = myFixture.findClass("com.example.RedirectController").findMethodsByName("redirect", false).single()
+        return EndpointRunLineMarkerProvider().getInfo(handler.nameIdentifier!!)?.actions
+            ?.filterIsInstance<RunInSwaggerAction>()?.single() ?: error("Missing Swagger action")
     }
 
     private fun editMapping(file: PsiFile, oldPath: String, newPath: String) {
