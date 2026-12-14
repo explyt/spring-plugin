@@ -7,6 +7,7 @@ package com.explyt.spring.web.builder.openapi
 
 import com.explyt.spring.web.util.SpringWebUtil
 import com.intellij.openapi.progress.ProgressManager
+import com.intellij.psi.CommonClassNames
 import com.intellij.psi.JavaPsiFacade
 import com.intellij.psi.PsiArrayType
 import com.intellij.psi.PsiClassType
@@ -52,6 +53,9 @@ internal class OpenApiDocumentSchemas {
         val qualifiedName = cls.qualifiedName ?: return objectSchema
         if (cls is PsiTypeParameter || qualifiedName == "java.lang.Object") return objectSchema
         val item = type.parameters.firstOrNull()
+        if (qualifiedName == CommonClassNames.JAVA_UTIL_OPTIONAL) {
+            return item?.let { schema(it, depth + 1) } ?: objectSchema
+        }
         if (qualifiedName in SpringWebUtil.arrayTypes || InheritanceUtil.isInheritor(cls, "java.util.Collection")) {
             return mapOf("type" to "array", "items" to (item?.let { schema(it, depth + 1) } ?: objectSchema))
         }

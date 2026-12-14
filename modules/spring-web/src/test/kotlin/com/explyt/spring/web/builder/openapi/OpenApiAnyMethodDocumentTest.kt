@@ -170,6 +170,26 @@ class OpenApiAnyMethodDocumentTest : ExplytKotlinLightTestCase() {
         assertEquals(description, previewDocument(listOf(endpoint)).at("/paths/~1x/get/description").asText())
     }
 
+    fun testPreviewPreservesOptionalResponsePayloadType() {
+        myFixture.addFileToProject(
+            "com/example/OptionalController.java", """
+            package com.example;
+            import java.util.Optional;
+            import org.springframework.web.bind.annotation.GetMapping;
+            import org.springframework.web.bind.annotation.RestController;
+            @RestController
+            public class OptionalController {
+                @GetMapping(path = "/name", produces = "application/json")
+                public Optional<String> name() { return Optional.of("sample"); }
+            }
+            """.trimIndent()
+        )
+        val endpoint = endpointInfoOf("com.example.OptionalController", "name")
+        val document = previewDocument(listOf(endpoint))
+
+        assertEquals("string", responseSchema(document, "name").path("type").asText())
+    }
+
     fun testPreviewIncludesNestedJavaObjectFields() {
         addJavaSchemaController()
         val endpoint = endpointInfoOf("com.example.SchemaController", "nested")
