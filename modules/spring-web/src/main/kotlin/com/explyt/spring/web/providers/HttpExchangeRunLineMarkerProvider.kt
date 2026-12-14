@@ -33,7 +33,10 @@ class HttpExchangeRunLineMarkerProvider : RunLineMarkerContributor() {
         val fullPath = previewPath(route)
         val server = getServerFromPath(fullPath) ?: return null
         val path = fullPath.substring(server.length).ifEmpty { "/" }
-        return listOf(httpExchangeEndpoint(method, anchor, route, path)) to listOf(server.removePrefix("/"))
+        val endpoint = httpExchangeEndpoint(method, anchor, route, path).copy(
+            hasExplicitServer = isAbsolutePath(route.path) || isAbsolutePath(route.prefix)
+        )
+        return listOf(endpoint) to listOf(server.removePrefix("/"))
     }
 
     private fun previewPath(route: HttpExchangeRoute): String = when {
