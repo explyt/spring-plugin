@@ -236,6 +236,58 @@ class OpenApiAnyMethodDocumentTest : ExplytKotlinLightTestCase() {
         assertEquals("integer", resolveSchema(document, other).at("/properties/count/type").asText())
     }
 
+    fun testPreviewParameterSchemas() {
+        val document = typedDocument("search")
+        val parameters = document.at("/paths/~1search/get/parameters").associateBy { it.path("name").asText() }
+        assertEquals(setOf("count", "names", "mode"), parameters.keys)
+        assertEquals("integer", parameters.getValue("count").at("/schema/type").asText())
+        assertEquals("array", parameters.getValue("names").at("/schema/type").asText())
+        assertEquals("string", parameters.getValue("names").at("/schema/items/type").asText())
+        assertEquals(listOf("ON", "OFF"), parameters.getValue("mode").at("/schema/enum").map { it.asText() })
+    }
+
+    fun testPreviewMapCollectionResponse() {
+        val schema = responseSchema(typedDocument("groups"), "groups")
+        assertEquals("object", schema.path("type").asText())
+        assertEquals("array", schema.at("/additionalProperties/type").asText())
+        assertEquals("integer", schema.at("/additionalProperties/items/type").asText())
+    }
+
+    fun testPreviewVoidResponsesHaveNoBody() {
+        val document = typedDocument("empty", "wrapped")
+        for (name in listOf("empty", "wrapped")) {
+            val responses = document.at("/paths/~1$name/get/responses")
+            assertEquals(1, responses.size())
+            assertFalse("Unexpected content for $name: $responses", responses.single().has("content"))
+        }
+    }
+
+    private fun typedDocument(vararg methods: String): JsonNode {
+        myFixture.addFileToProject("com/example/TypedController.java", """
+            package com.example;
+            import java.util.List;
+            import java.util.Map;
+            import org.springframework.http.ResponseEntity;
+            import org.springframework.web.bind.annotation.*;
+            enum Mode { ON, OFF }
+            @RestController
+            public class TypedController {
+                @GetMapping("/search") public String search(@RequestParam int count,
+                    @RequestParam List<String> names, @RequestParam Mode mode) { return ""; }
+                @GetMapping("/groups") public Map<String, List<Integer>> groups() { return null; }
+                @GetMapping("/empty") public void empty() {}
+                @GetMapping("/wrapped") public ResponseEntity<Void> wrapped() { return null; }
+            }
+        """.trimIndent())
+        val endpoints = methods.map { endpointInfoOf("com.example.TypedController", it) }
+        val json = OpenApiBuilderFactory.getOpenApiFileBuilder(JsonFileType.INSTANCE)
+            .addServer(OpenApiFileUtil.DEFAULT_SERVER)
+        endpoints.forEach { json.addEndpoint(it) }
+        val yaml = previewDocument(endpoints)
+        assertEquals(yaml, strictMapper(ObjectMapper()).readTree(json.toString()))
+        return yaml
+    }
+
     private fun addJavaSchemaController() {
         myFixture.addFileToProject(
             "com/example/SchemaController.java", """
