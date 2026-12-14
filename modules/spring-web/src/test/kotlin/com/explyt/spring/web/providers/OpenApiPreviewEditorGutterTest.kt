@@ -239,6 +239,38 @@ class OpenApiPreviewEditorGutterTest : ExplytKotlinLightTestCase() {
         assertEquals(listOf("/rest/api/updated" to listOf("GET")), routes(action))
     }
 
+    fun testRegisteredJaxRsMethodRejectsMalformedAbsoluteClassPath() {
+        val method = jaxRsResourceMethodName()
+        assertEquals(listOf("/rest/api/vets" to listOf("GET")), routes(registeredSwaggerAction(method)))
+
+        editMapping(method, "\"/api\"", "\"http:example\"")
+
+        assertEquals(emptyList<RunInSwaggerAction>(), registeredSwaggerActions(method))
+    }
+
+    fun testRegisteredHttpExchangeSwaggerInheritsInterfaceMethod() {
+        val client = addExchangeClient()
+        val inherited = methodAnchor(client, "any")
+        assertEquals(listOf("/api/x" to emptyList<String>()), routes(registeredSwaggerAction(inherited)))
+
+        editMapping(inherited, "@HttpExchange(\"/api\")", "@HttpExchange(url = \"/api\", method = \"POST\")")
+
+        assertEquals(listOf("/api/x" to listOf("POST")), routes(registeredSwaggerAction(inherited)))
+        assertEquals(listOf("/api/y" to listOf("GET")), routes(registeredSwaggerAction(methodAnchor(client, "get"))))
+        assertNavigation(inherited, "/api/x", emptyList())
+    }
+
+    fun testRegisteredHttpExchangeSwaggerRejectsUnreadableMethodUrl() {
+        val client = addExchangeClient()
+        val method = methodAnchor(client, "get")
+        editMapping(method, "@HttpExchange(value = \"/y\", method = \"GET\")", "@HttpExchange(method = \"GET\")")
+        assertEquals(listOf("/api" to listOf("GET")), routes(registeredSwaggerAction(method)))
+
+        editMapping(method, "@HttpExchange(method = \"GET\")", "@HttpExchange(value = Missing.URL, method = \"GET\")")
+
+        assertEquals(emptyList<RunInSwaggerAction>(), registeredSwaggerActions(method))
+    }
+
     private fun assertJaxRsApplicationPath() {
         assertEquals("/rest", SpringWebEndpointsSearcher.getInstance(project).getJaxRsApplicationPath(module))
     }
