@@ -9,6 +9,8 @@ import com.explyt.spring.test.ExplytKotlinLightTestCase
 import com.explyt.spring.test.TestLibrary
 import com.explyt.spring.web.editor.openapi.OpenApiUtils
 import com.explyt.spring.web.service.SpringWebEndpointsSearcher
+import com.explyt.spring.web.util.OpenApiFileUtil
+import com.fasterxml.jackson.dataformat.yaml.YAMLMapper
 import com.intellij.codeInsight.daemon.LineMarkerInfo
 import com.intellij.codeInsight.daemon.LineMarkerProviders
 import com.intellij.execution.lineMarker.RunLineMarkerContributor
@@ -271,6 +273,47 @@ class OpenApiPreviewEditorGutterTest : ExplytKotlinLightTestCase() {
         assertEquals(emptyList<RunInSwaggerAction>(), registeredSwaggerActions(method))
     }
 
+    fun testHttpExchangePreviewWithoutTypeAnnotation() {
+        assertExchangePreview("", "/y", "http://localhost:8080")
+    }
+
+    fun testHttpExchangePreviewWithoutTypeUrl() {
+        assertExchangePreview("@HttpExchange", "/y", "http://localhost:8080")
+    }
+
+    fun testHttpExchangePreviewJoinsRelativePrefixOnce() {
+        assertExchangePreview("@HttpExchange(\"/api/\")", "/api/y", "http://localhost:8080")
+    }
+
+    fun testHttpExchangePreviewUsesAbsolutePrefixServer() {
+        assertExchangePreview("@HttpExchange(\"https://example.test:8443/api/\")", "/api/y", "https://example.test:8443")
+    }
+
+    fun testHttpExchangePreviewUsesAbsoluteMethodServer() {
+        assertExchangePreview("", "/api/y", "https://example.test", "https://example.test/api/y")
+    }
+
+    private fun assertExchangePreview(typeMapping: String, path: String, server: String, url: String = "/y") {
+        val method = methodAnchor(addExchangeClient(typeMapping, url), "get")
+        val action = registeredSwaggerAction(method)
+        assertEquals(listOf(path to listOf("GET")), routes(action))
+        val resolver = RunInSwaggerAction::class.java.getDeclaredField("resolvePreview").apply { isAccessible = true }
+        val preview = (resolver.get(action) as Function0<*>).invoke() as Pair<*, *>
+        val endpoints = action.endpoints()
+        val util = OpenApiFileUtil.INSTANCE
+        val buildContent = OpenApiFileUtil::class.java.getDeclaredMethod(
+            "buildContent", List::class.java, List::class.java, List::class.java
+        ).apply { isAccessible = true }
+        val yaml = buildContent.invoke(util, endpoints, preview.second, util.endpointServersOf(endpoints)) as String
+        val document = YAMLMapper().readTree(yaml)
+        assertEquals(listOf(path), document.path("paths").fieldNames().asSequence().toList())
+        assertEquals(listOf(server), document.path("servers").map { it.path("url").asText() })
+        maskPreviewEditorProvider()
+        assertTrue(registeredSwaggerActions(method).isEmpty())
+        if (server == "http://localhost:8080") assertNavigation(method, path, listOf("GET"))
+        else assertTrue(navigationHandlers(method).isEmpty())
+    }
+
     private fun assertJaxRsApplicationPath() {
         assertEquals("/rest", SpringWebEndpointsSearcher.getInstance(project).getJaxRsApplicationPath(module))
     }
@@ -319,15 +362,15 @@ class OpenApiPreviewEditorGutterTest : ExplytKotlinLightTestCase() {
         manager.commitDocument(document)
     }
 
-    private fun addExchangeClient(): PsiClass {
+    private fun addExchangeClient(typeMapping: String = "@HttpExchange(\"/api\")", url: String = "/y"): PsiClass {
         myFixture.addFileToProject(
             "com/example/ExchangeClient.java", """
             package com.example;
             import org.springframework.web.service.annotation.HttpExchange;
 
-            @HttpExchange("/api")
+            $typeMapping
             public interface ExchangeClient {
-                @HttpExchange(value = "/y", method = "GET") String get();
+                @HttpExchange(value = "$url", method = "GET") String get();
                 @HttpExchange("/x") String any();
             }
             """.trimIndent()
