@@ -67,7 +67,7 @@ internal data class HttpExchangeRoute(
     val tag: String
 )
 
-internal fun httpExchangeRoute(method: UMethod, anchor: PsiElement): HttpExchangeRoute? {
+internal fun httpExchangeRoute(method: UMethod, anchor: PsiElement, forPreview: Boolean = false): HttpExchangeRoute? {
     val psiMethod = method.javaPsi
     val module = ModuleUtilCore.findModuleForPsiElement(anchor) ?: return null
     if (!psiMethod.isMetaAnnotatedBy(SpringWebClasses.HTTP_EXCHANGE)) return null
@@ -76,10 +76,14 @@ internal fun httpExchangeRoute(method: UMethod, anchor: PsiElement): HttpExchang
     val exchangeMah = MetaAnnotationsHolder.of(module, SpringWebClasses.HTTP_EXCHANGE)
     val exchange = HttpExchanges.exchangeOf(psiMethod, exchangeMah) as? Mapped ?: return null
     val typeExchange = HttpExchanges.exchangeOf(psiClass, exchangeMah) as? Mapped ?: return null
+    if (forPreview && (exchange.urls.isEmpty() || typeExchange.urls.isEmpty())) return null
+    val methods = if (forPreview) {
+        exchange.methods.filter(String::isNotBlank).ifEmpty { typeExchange.methods.filter(String::isNotBlank) }
+    } else exchange.methods
     return HttpExchangeRoute(
         exchange.urls.firstOrNull().orEmpty(),
         typeExchange.urls.firstOrNull().orEmpty(),
-        exchange.methods,
+        methods,
         className.lowercaseFirstChar()
     )
 }

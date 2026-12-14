@@ -47,7 +47,9 @@ class JaxRsRunLineMarkerProvider : RunLineMarkerContributor() {
                 if (!isResourceMethod(method)) return null
                 val module = ModuleUtilCore.findModuleForPsiElement(method) ?: return null
                 val path = SpringWebUtil.getJaxRsPaths(method, module).firstOrNull() ?: return null
-                if (isAbsolutePath(path) && getServerFromPath(path) == null) return null
+                val absolutePath = if (isAbsolutePath(path)) path
+                else getAbsoluteClassPath(getClassPrefix(uParent.getContainingUClass()?.javaPsi, module), path)
+                if (absolutePath != null && getServerFromPath(absolutePath) == null) return null
             }
             is UClass -> {
                 if (!uParent.javaPsi.isMetaAnnotatedBy(WebEeClasses.JAX_RS_PATH.allFqns)) return null
@@ -92,13 +94,16 @@ class JaxRsRunLineMarkerProvider : RunLineMarkerContributor() {
     }
 
     private fun getFullPath(path: String, module: Module, uMethod: UMethod): String {
+        val prefix = getClassPrefix(uMethod.getContainingUClass()?.javaPsi, module).orEmpty()
+        getAbsoluteClassPath(prefix, path)?.let { return it }
         val applicationPath = SpringWebEndpointsSearcher.getInstance(module.project).getJaxRsApplicationPath(module)
-        val prefix = getClassPrefix(uMethod.getContainingUClass()?.javaPsi, module) ?: ""
-        if (isAbsolutePath(prefix)) return simplifyUrl("$prefix/$path")
         val simplifyUrl = simplifyUrl("$applicationPath/$prefix/$path")
         val fullPath = if (simplifyUrl.startsWith('/')) simplifyUrl.substring(1) else simplifyUrl
         return "$DEFAULT_SERVER/$fullPath"
     }
+
+    private fun getAbsoluteClassPath(prefix: String?, path: String): String? =
+        prefix?.takeIf(::isAbsolutePath)?.let { simplifyUrl("$it/$path") }
 
     private fun getClassPrefix(javaPsiClass: PsiClass?, module: Module): String? {
         val pathTargetClass = WebEeClasses.JAX_RS_PATH.getTargetClass(module)

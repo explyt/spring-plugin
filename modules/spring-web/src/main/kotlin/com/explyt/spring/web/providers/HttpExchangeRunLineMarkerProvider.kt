@@ -20,7 +20,7 @@ class HttpExchangeRunLineMarkerProvider : RunLineMarkerContributor() {
     override fun getInfo(psiElement: PsiElement): Info? {
         if (!OpenApiUtils.isPreviewEditorAvailable()) return null
         val method = getUParentForIdentifier(psiElement) as? UMethod ?: return null
-        val route = httpExchangeRoute(method, psiElement) ?: return null
+        val route = httpExchangeRoute(method, psiElement, forPreview = true) ?: return null
         if (getServerFromPath(previewPath(route)) == null) return null
 
         val pointer = SmartPointerManager.createPointer(psiElement)
@@ -29,7 +29,7 @@ class HttpExchangeRunLineMarkerProvider : RunLineMarkerContributor() {
 
     private fun resolvePreview(anchor: PsiElement): Pair<List<EndpointInfo>, List<String>>? {
         val method = getUParentForIdentifier(anchor) as? UMethod ?: return null
-        val route = httpExchangeRoute(method, anchor) ?: return null
+        val route = httpExchangeRoute(method, anchor, forPreview = true) ?: return null
         val fullPath = previewPath(route)
         val server = getServerFromPath(fullPath) ?: return null
         val path = fullPath.substring(server.length).ifEmpty { "/" }
