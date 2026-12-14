@@ -6,18 +6,25 @@
 package com.explyt.spring.core.providers.java
 
 import com.explyt.spring.core.SpringIcons
+import com.explyt.spring.core.providers.SpringBeanLineMarkerProviderNativeLibrary
+import com.explyt.spring.core.service.SpringSearchService
 import com.explyt.spring.test.ExplytJavaLightTestCase
 import com.explyt.spring.test.TestLibrary
 import com.explyt.spring.test.util.SpringGutterTestUtil.getAllBeanGuttersByIcon
 import com.explyt.spring.test.util.SpringGutterTestUtil.getGutterTargetsStrings
+import com.explyt.spring.test.util.TestCompiledLibrary
 import com.explyt.util.ModuleUtil
 import com.intellij.codeInsight.daemon.GutterMark
 import com.intellij.codeInsight.daemon.LineMarkerInfo
+import com.intellij.codeInsight.daemon.RelatedItemLineMarkerInfo
 import com.intellij.openapi.module.ModuleUtilCore
 import com.intellij.openapi.roots.ProjectFileIndex
 import com.intellij.psi.JavaPsiFacade
 import com.intellij.psi.PsiClass
 import com.intellij.psi.PsiElement
+import com.intellij.psi.PsiJavaFile
+import com.intellij.psi.PsiManager
+import com.intellij.psi.PsiMethod
 import com.intellij.psi.search.GlobalSearchScope
 
 /**
@@ -141,6 +148,79 @@ class SpringBeanLineMarkerProviderNativeLibraryTest : ExplytJavaLightTestCase() 
         assertEmpty(myFixture.findAllGutters().filter { it.icon in BEAN_ICONS })
     }
 
+    fun testDirectNavigationDoesNotMarkProjectComponent() {
+        val file = myFixture.configureByText("ProjectComponent.java", """
+            import org.springframework.stereotype.Component;
+            @Component public class ProjectComponent {}
+        """.trimIndent()) as PsiJavaFile
+        val component = file.classes.single()
+        assertSame(myFixture.module, ModuleUtilCore.findModuleForPsiElement(component.nameIdentifier!!))
+
+        val markers = collectClassMarkers(component)
+        assertEquals("Unexpected library markers on project component: ${markers.map { it.lineMarkerTooltip }}", 0, markers.size)
+    }
+
+    fun testDirectNavigationFindsExactFactoryForAttachedSource() {
+        val product = librarySourceClass("org.springframework.scheduling.annotation.AsyncAnnotationBeanPostProcessor")
+        val factory = librarySourceClass("org.springframework.scheduling.annotation.ProxyAsyncConfiguration")
+            .findMethodsByName("asyncAdvisor", false).single()
+        assertTrue(ProjectFileIndex.getInstance(project).isInLibrarySource(product.containingFile.virtualFile))
+        assertNull(ModuleUtilCore.findModuleForPsiElement(product.nameIdentifier!!))
+        assertSame(myFixture.module, ModuleUtil.findByPsiElement(product))
+        assertEquals(product.qualifiedName, factory.returnType?.canonicalText)
+
+        val marker = collectClassMarkers(product).single {
+            it.createGutterRenderer()?.icon == SpringIcons.SpringBeanDependencies
+        }
+        assertSame(product.nameIdentifier, marker.element)
+        val target = marker.createGotoRelatedItems().single().element as PsiMethod
+        assertTrue(PsiManager.getInstance(project).areElementsEquivalent(factory, target.navigationElement))
+    }
+
+    fun testAttachedLibraryComponentFieldNavigatesToApplicationBean() {
+        val contractPath = "fixture/Dependency.java"
+        val componentPath = "fixture/LibraryComponent.java"
+        val library = TestCompiledLibrary.attach(
+            myFixture.module, testRootDisposable, "library-injection-markers",
+            mapOf(
+                contractPath to "package fixture; public interface Dependency {}",
+                componentPath to """
+                    package fixture;
+                    import org.springframework.beans.factory.annotation.Autowired;
+                    import org.springframework.stereotype.Component;
+                    @Component public class LibraryComponent {
+                        @Autowired Dependency dependency;
+                    }
+                """.trimIndent()
+            )
+        )
+        val source = library.attachSources(myFixture.module, componentPath) as PsiJavaFile
+        val component = source.classes.single()
+        val field = component.fields.single()
+        assertTrue(ProjectFileIndex.getInstance(project).isInLibrarySource(source.virtualFile))
+        assertSame(myFixture.module, ModuleUtil.findByPsiElement(component))
+        assertEquals("fixture.Dependency", field.type.canonicalText)
+
+        val app = myFixture.configureByText("AppDependency.java", """
+            package fixture;
+            import org.springframework.stereotype.Component;
+            @Component public class AppDependency implements Dependency {}
+        """.trimIndent()) as PsiJavaFile
+        val appBean = app.classes.single()
+        assertEquals("fixture.Dependency", appBean.interfaces.single().qualifiedName)
+        assertTrue("Application dependency must be an active bean",
+            SpringSearchService.getInstance(project).getAllActiveBeans().any { it.psiClass == appBean })
+
+        val marker = collectClassMarkers(component).single {
+            it.element == field.nameIdentifier && it.createGutterRenderer()?.icon == SpringIcons.SpringBeanDependencies
+        }
+        assertEquals(listOf(appBean), marker.createGotoRelatedItems().map { it.element })
+    }
+
+    private fun collectClassMarkers(psiClass: PsiClass): List<RelatedItemLineMarkerInfo<*>> = buildList {
+        collectDirectLibraryMarkers(checkNotNull(psiClass.nameIdentifier), this)
+    }
+
     private fun markerElement(gutter: GutterMark): PsiElement? =
         (gutter as? LineMarkerInfo.LineMarkerGutterIconRenderer<*>)?.lineMarkerInfo?.element
 
@@ -150,4 +230,11 @@ class SpringBeanLineMarkerProviderNativeLibraryTest : ExplytJavaLightTestCase() 
         return compiledClass.navigationElement as? PsiClass
             ?: throw AssertionError("$fqn must navigate to source PSI; sources jar is not attached")
     }
+}
+
+internal fun collectDirectLibraryMarkers(element: PsiElement, markers: MutableCollection<RelatedItemLineMarkerInfo<*>>) {
+    SpringBeanLineMarkerProviderNativeLibrary::class.java
+        .getDeclaredMethod("collectNavigationMarkers", PsiElement::class.java, MutableCollection::class.java)
+        .apply { isAccessible = true }
+        .invoke(SpringBeanLineMarkerProviderNativeLibrary(), element, markers)
 }
