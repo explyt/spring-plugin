@@ -47,7 +47,8 @@ class EndpointRunLineMarkerProvider : RunLineMarkerContributor() {
 
         val mappingSource = mappingSourceOf(psiMethod) ?: return null
         val requestMappingMah = MetaAnnotationsHolder.of(module, SpringWebClasses.REQUEST_MAPPING)
-        if (HandlerMethods.methodMapping(mappingSource, requestMappingMah).firstPathOrNull() == null) return null
+        val methodPath = HandlerMethods.methodMapping(mappingSource, requestMappingMah).firstPathOrNull() ?: return null
+        if (isAbsolutePath(methodPath) && "\${" !in methodPath && getServerFromPath(methodPath) == null) return null
 
         val pointer = SmartPointerManager.createPointer(psiElement)
         return Info(
