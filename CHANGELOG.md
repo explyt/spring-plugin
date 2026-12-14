@@ -23,6 +23,7 @@
 - fix: An anonymous implementation of a Spring Data repository no longer breaks repository bean discovery in its module, and implementation classes are no longer listed as repository beans (#834)
 
 ### Spring Web
+- fix: Run in Swagger uses the current Spring method or controller mapping when invoked, rather than the mapping captured when the gutter appeared.
 - fix: Endpoint search and URL references no longer fail on a path variable whose regex contains `?` or braces, such as `{name:.+?}`; the variable's regex itself is not checked (#889)
 - fix: Reformatting or replacing text in an OpenAPI file with the preview open no longer fails; the file is saved once after the change (#835)
 - fix: An `.http` file opened from a jar no longer fails; the run gutter and runner panel are offered only for files on disk (#836)
