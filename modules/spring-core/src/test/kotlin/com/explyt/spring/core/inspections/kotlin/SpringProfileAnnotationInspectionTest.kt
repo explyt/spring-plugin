@@ -117,6 +117,12 @@ class SpringProfileAnnotationInspectionTest : ExplytInspectionKotlinTestCase() {
         assertProfileExpressionHighlighting(""""dev & prod <error descr="ProfilesTokenType.& expected, got '|'">|</error> test"""")
     }
 
+    fun testInvalidProfileArrayExpressionAfterEscapedTab() {
+        assertProfileExpressionHighlighting(
+            """value = ["qa", "dev & prod\t<error descr="ProfilesTokenType.& expected, got '|'">|</error> test"]"""
+        )
+    }
+
     fun testValidProfileExpression() {
         assertProfileExpressionHighlighting(""""(dev & prod) | test"""")
     }

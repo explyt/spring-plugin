@@ -115,6 +115,18 @@ class SpringProfileAnnotationInspectionTest : ExplytInspectionJavaTestCase() {
         myFixture.testHighlighting("SpringBean.java")
     }
 
+    fun testInvalidProfileExpressionAfterEscapedTab() {
+        myFixture.configureByText(
+            "SpringBean.java",
+            """
+            @${SpringCoreClasses.COMPONENT}
+            @${SpringCoreClasses.PROFILE}("dev & prod\t<error descr="ProfilesTokenType.& expected, got '|'">|</error> test")
+            public class SpringBean {}
+            """.trimIndent()
+        )
+        myFixture.testHighlighting("SpringBean.java")
+    }
+
     fun testInvalidProfileArraysExpression() {
         myFixture.configureByText(
             "SpringBean.java",
