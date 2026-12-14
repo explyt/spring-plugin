@@ -85,17 +85,19 @@ class SpringBeanLineMarkerProviderNativeLibrary : RelatedItemLineMarkerProvider(
 
         if (contextBean == null && !isComponentCandidate) return
 
+        val injectionCandidates = Supplier {
+            if (staticModule == null) libraryBeans else (springSearchService.getAllActiveBeans() + libraryBeans).toList()
+        }
         if (contextBean == null && AbstractComponentLineMarker.isAbstractComponent(psiClass)) {
-            addAbstractComponent(uClass, result, libraryBeans + nativeSearchService.getProjectBeans())
+            val implementationCandidates = if (useNative) libraryBeans + nativeSearchService.getProjectBeans()
+            else injectionCandidates.get()
+            addAbstractComponent(uClass, result, implementationCandidates)
         } else {
             addContextBean(uClass, contextBean == null, result, element) { libraryBeans }
         }
 
         if (psiClass.isMetaAnnotatedBy(SpringCoreClasses.CONFIGURATION_PROPERTIES)) return
-        val injectionCandidates = Supplier {
-            if (staticModule == null) libraryBeans else (springSearchService.getAllActiveBeans() + libraryBeans).toList()
-        }
-        processLibraryMethods(uClass, result, libraryBeans, injectionCandidates)
+        processLibraryMethods(uClass, result, libraryBeans, injectionCandidates, useNative)
         processFields(uClass, result, injectionCandidates)
     }
 
@@ -137,7 +139,8 @@ class SpringBeanLineMarkerProviderNativeLibrary : RelatedItemLineMarkerProvider(
         uClass: UClass,
         result: MutableCollection<in RelatedItemLineMarkerInfo<*>>,
         libraryBeans: List<PsiBean>,
-        injectionCandidates: Supplier<List<PsiBean>>
+        injectionCandidates: Supplier<List<PsiBean>>,
+        useNative: Boolean
     ) {
         val beanMethodNames = libraryBeans.asSequence()
             .filter { it.psiMember is PsiMethod && it.psiMember.containingClass?.qualifiedName == uClass.qualifiedName }
@@ -146,7 +149,7 @@ class SpringBeanLineMarkerProviderNativeLibrary : RelatedItemLineMarkerProvider(
             val psiElement = method.uastAnchor?.sourcePsi ?: continue
             if (method.isConstructor || isAutowiredMethodExpression(method.javaPsi)) {
                 checkMethodParameters(method, result, injectionCandidates)
-                if (beanMethodNames.isEmpty()) return
+                if (useNative && beanMethodNames.isEmpty()) return
                 continue
             }
 
