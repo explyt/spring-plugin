@@ -61,6 +61,7 @@ class SpringRedundantEnvironmentPlaceholderInspection : SpringBaseLocalInspectio
                 ?: return@flatMap emptyList()
             val matchesCanonical = placeholder.name == PropertyUtil.toSystemEnvironmentForm(key)
             val matchesLegacy = legacyNamesSupported &&
+                "__" !in placeholder.name &&
                 placeholder.name == PropertyUtil.toLegacySystemEnvironmentForm(key)
             if (!matchesCanonical && !matchesLegacy) return@flatMap emptyList()
             val fixes = if (placeholder.replacementDefault(file) != null) {
