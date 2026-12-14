@@ -141,6 +141,23 @@ abstract class RedundantEnvironmentPlaceholderInspectionTestCase : ExplytInspect
         myFixture.checkResult(configuration("explyt.server.read_timeout" to "16"))
     }
 
+    fun testDoubleHyphenLegacyAliasIsNotReported() {
+        configure(
+            "explyt.server.read--timeout" to placeholder("EXPLYT_SERVER_READ__TIMEOUT", "16"),
+            "explyt.server.max-size" to placeholder("EXPLYT_SERVER_MAX_SIZE", "32"),
+        )
+        assertHighlighted("\${EXPLYT_SERVER_MAX_SIZE:", "}")
+    }
+
+    fun testCodeCleanupPreservesDoubleHyphenLegacyAlias() {
+        val unsafe = "explyt.server.read--timeout" to placeholder("EXPLYT_SERVER_READ__TIMEOUT", "16")
+        configure(unsafe, "explyt.server.max-size" to placeholder("EXPLYT_SERVER_MAX_SIZE", "32"))
+
+        runCodeCleanup()
+
+        myFixture.checkResult(configuration(unsafe, "explyt.server.max-size" to "32"))
+    }
+
     fun testUnrelatedShortenedLegacyAliasIsNotReported() {
         configure(
             "explyt.server.read-timeout" to placeholder("EXPLYT_READ_TIMEOUT", "30s"),
