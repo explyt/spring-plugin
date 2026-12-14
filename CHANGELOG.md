@@ -25,6 +25,7 @@
 ### Spring Web
 - fix: Run in Swagger uses the current Spring method or controller mapping when invoked, rather than the mapping captured when the gutter appeared.
 - feat: OpenAPI JSON and YAML use the same document model, with multiline descriptions and richer schemas for nested, inherited, and recursive types.
+- feat: Run in Swagger supports HTTP Exchange and uses current mappings for JAX-RS and Retrofit previews. Existing endpoint navigation is unchanged.
 - fix: Endpoint search and URL references no longer fail on a path variable whose regex contains `?` or braces, such as `{name:.+?}`; the variable's regex itself is not checked (#889)
 - fix: Reformatting or replacing text in an OpenAPI file with the preview open no longer fails; the file is saved once after the change (#835)
 - fix: An `.http` file opened from a jar no longer fails; the run gutter and runner panel are offered only for files on disk (#836)
