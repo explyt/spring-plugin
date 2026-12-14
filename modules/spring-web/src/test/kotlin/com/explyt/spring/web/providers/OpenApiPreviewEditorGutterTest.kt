@@ -35,6 +35,20 @@ class OpenApiPreviewEditorGutterTest : ExplytKotlinLightTestCase() {
         assertTrue(EndpointRunLineMarkerProvider().getInfo(javaControllerMethodName()).hasRunInSwagger())
     }
 
+    fun testJavaControllerMethodHasNoRunInSwaggerGutterWithMalformedAbsolutePath() {
+        assertTrue(isPreviewEditorRegistered())
+        val provider = EndpointRunLineMarkerProvider()
+        val malformed = javaControllerMethodName("http:example")
+        assertNull(provider.getInfo(malformed))
+    }
+
+    fun testJavaControllerMethodHasRunInSwaggerGutterWithAbsolutePath() {
+        assertTrue(isPreviewEditorRegistered())
+        val provider = EndpointRunLineMarkerProvider()
+        val valid = javaControllerMethodName("https://example.com/pets")
+        assertTrue(provider.getInfo(valid).hasRunInSwagger())
+    }
+
     fun testKotlinControllerMethodHasRunInSwaggerGutterWithPreviewEditor() {
         assertTrue(isPreviewEditorRegistered())
         assertTrue(EndpointRunLineMarkerProvider().getInfo(kotlinControllerMethodName()).hasRunInSwagger())
@@ -158,7 +172,7 @@ class OpenApiPreviewEditorGutterTest : ExplytKotlinLightTestCase() {
     private fun RunLineMarkerContributor.Info?.hasOpenInUi(): Boolean =
         this?.actions.orEmpty().any { it.templateText == "Open in UI" }
 
-    private fun javaControllerMethodName(): PsiElement {
+    private fun javaControllerMethodName(path: String = "/pets"): PsiElement {
         myFixture.addFileToProject(
             "com/example/PetController.java", """
             package com.example;
@@ -168,7 +182,7 @@ class OpenApiPreviewEditorGutterTest : ExplytKotlinLightTestCase() {
 
             @RestController
             public class PetController {
-                @GetMapping("/pets")
+                @GetMapping("$path")
                 public String pets() { return "pets"; }
             }
             """.trimIndent()
