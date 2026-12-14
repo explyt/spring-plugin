@@ -9,6 +9,7 @@ import com.explyt.spring.core.util.SpringCoreUtil.isMapWithStringKey
 import com.explyt.spring.web.SpringWebBundle
 import com.explyt.spring.web.WebEeClasses
 import com.explyt.spring.web.editor.openapi.OpenApiUtils
+import com.explyt.spring.web.inspections.quickfix.AddEndpointToOpenApiIntention.EndpointInfo
 import com.explyt.spring.web.editor.openapi.OpenApiUtils.getServerFromPath
 import com.explyt.spring.web.editor.openapi.OpenApiUtils.isAbsolutePath
 import com.explyt.spring.web.service.SpringWebEndpointsSearcher
@@ -29,6 +30,7 @@ import com.intellij.psi.PsiClass
 import com.intellij.psi.PsiElement
 import com.intellij.psi.PsiMethod
 import com.intellij.psi.PsiParameter
+import com.intellij.psi.SmartPointerManager
 import org.jetbrains.uast.UClass
 import org.jetbrains.uast.UMethod
 import org.jetbrains.uast.getContainingUClass
@@ -39,20 +41,42 @@ class JaxRsRunLineMarkerProvider : RunLineMarkerContributor() {
     override fun getInfo(psiElement: PsiElement): Info? {
         if (!OpenApiUtils.isPreviewEditorAvailable()) return null
         val uParent = getUParentForIdentifier(psiElement) ?: return null
-
-        return when (uParent) {
-            is UMethod -> getInfo(uParent)
-            is UClass -> getInfo(uParent)
-            else -> null
+        when (uParent) {
+            is UMethod -> {
+                val method = uParent.javaPsi
+                if (!isResourceMethod(method)) return null
+                val module = ModuleUtilCore.findModuleForPsiElement(method) ?: return null
+                val path = SpringWebUtil.getJaxRsPaths(method, module).firstOrNull() ?: return null
+                if (isAbsolutePath(path) && getServerFromPath(path) == null) return null
+            }
+            is UClass -> {
+                if (!uParent.javaPsi.isMetaAnnotatedBy(WebEeClasses.JAX_RS_PATH.allFqns)) return null
+                ModuleUtilCore.findModuleForPsiElement(uParent.javaPsi) ?: return null
+            }
+            else -> return null
         }
+
+        val pointer = SmartPointerManager.createPointer(psiElement)
+        return Info(
+            AllIcons.RunConfigurations.TestState.Run,
+            arrayOf(RunInSwaggerAction {
+                when (val current = pointer.element?.takeIf { it.isValid }?.let(::getUParentForIdentifier)) {
+                    is UMethod -> resolvePreview(current)
+                    is UClass -> resolvePreview(current)
+                    else -> null
+                }
+            }),
+            { SpringWebBundle.message("explyt.web.run.linemarker.swagger.title") }
+        )
     }
 
-    private fun getInfo(uMethod: UMethod): Info? {
-        val psiMethod = uMethod.javaPsi
-        if (!psiMethod.isMetaAnnotatedBy(WebEeClasses.JAX_RS_PATH.allFqns)
-            && !psiMethod.isMetaAnnotatedBy(WebEeClasses.JAX_RS_HTTP_METHOD.allFqns)
-        ) return null
+    private fun isResourceMethod(method: PsiMethod): Boolean =
+        method.isMetaAnnotatedBy(WebEeClasses.JAX_RS_PATH.allFqns)
+            || method.isMetaAnnotatedBy(WebEeClasses.JAX_RS_HTTP_METHOD.allFqns)
 
+    private fun resolvePreview(uMethod: UMethod): Pair<List<EndpointInfo>, List<String>>? {
+        val psiMethod = uMethod.javaPsi
+        if (!isResourceMethod(psiMethod)) return null
         val module = ModuleUtilCore.findModuleForPsiElement(psiMethod) ?: return null
         val fullPath = SpringWebUtil.getJaxRsPaths(psiMethod, module).asSequence()
             .map { if (isAbsolutePath(it)) it else getFullPath(it, module, uMethod) }
@@ -64,11 +88,7 @@ class JaxRsRunLineMarkerProvider : RunLineMarkerContributor() {
         val endpointInfo = JaxRsEndpointActionsLineMarkerProvider
             .getEndpointInfo(apiPart, uMethod, module) ?: return null
 
-        return Info(
-            AllIcons.RunConfigurations.TestState.Run,
-            arrayOf(RunInSwaggerAction(listOf(endpointInfo), listOf(server))),
-            { SpringWebBundle.message("explyt.web.run.linemarker.swagger.title") }
-        )
+        return listOf(endpointInfo) to listOf(server)
     }
 
     private fun getFullPath(path: String, module: Module, uMethod: UMethod): String {
@@ -87,7 +107,7 @@ class JaxRsRunLineMarkerProvider : RunLineMarkerContributor() {
         } else null
     }
 
-    private fun getInfo(uClass: UClass): Info? {
+    private fun resolvePreview(uClass: UClass): Pair<List<EndpointInfo>, List<String>>? {
         val psiClass = uClass.javaPsi
         if (!psiClass.isMetaAnnotatedBy(WebEeClasses.JAX_RS_PATH.allFqns)) return null
 
@@ -99,11 +119,7 @@ class JaxRsRunLineMarkerProvider : RunLineMarkerContributor() {
         val endpointInfos = uClass.methods
             .mapNotNull { JaxRsEndpointActionsLineMarkerProvider.getEndpointInfo(it) }
 
-        return Info(
-            AllIcons.RunConfigurations.TestState.Run,
-            arrayOf(RunInSwaggerAction(endpointInfos, servers)),
-            { SpringWebBundle.message("explyt.web.run.linemarker.swagger.title") }
-        )
+        return endpointInfos.takeIf { it.isNotEmpty() }?.let { it to servers }
     }
 
     companion object {
