@@ -5,13 +5,13 @@
 
 package com.explyt.spring.web.builder.openapi.json
 
-import com.explyt.spring.web.builder.openapi.OpenApiFileBuilder
+import com.explyt.spring.web.builder.openapi.LegacyOpenApiFileBuilder
 import com.intellij.json.JsonFileType
 import com.intellij.json.psi.JsonFile
 import com.intellij.openapi.project.Project
 import com.intellij.psi.PsiFileFactory
 
-class OpenApiJsonFileBuilder(builder: StringBuilder = StringBuilder()) : OpenApiFileBuilder(
+class OpenApiJsonFileBuilder(builder: StringBuilder = StringBuilder()) : LegacyOpenApiFileBuilder(
     OpenApiJsonPathsBuilder("  ", builder),
     OpenApiJsonComponentsBuilder("  ", builder),
     OpenApiJsonServersBuilder("  ", builder),

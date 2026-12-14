@@ -12,19 +12,20 @@ import com.explyt.spring.web.util.SpringWebUtil.simpleTypesMap
 import com.intellij.openapi.project.Project
 import com.intellij.psi.PsiFile
 
-abstract class OpenApiFileBuilder(
+abstract class OpenApiFileBuilder(builder: StringBuilder = StringBuilder()) : AbstractBuilder(builder = builder) {
+    abstract fun toFile(filename: String, project: Project): PsiFile
+    abstract fun addEndpoint(endpoint: AddEndpointToOpenApiIntention.EndpointInfo): OpenApiFileBuilder
+    abstract fun addServer(serverUrl: String): OpenApiFileBuilder
+}
+
+abstract class LegacyOpenApiFileBuilder(
     protected val pathsBuilder: OpenApiPathsBuilder,
     protected val componentsBuilder: OpenApiComponentsBuilder,
     protected val serversBuilder: OpenApiServersBuilder,
     builder: StringBuilder
-) : AbstractBuilder(builder = builder) {
+) : OpenApiFileBuilder(builder) {
 
-    /**
-     * @param filename - filename without extention
-     */
-    abstract fun toFile(filename: String, project: Project): PsiFile
-
-    fun addEndpoint(endpoint: AddEndpointToOpenApiIntention.EndpointInfo): OpenApiFileBuilder {
+    override fun addEndpoint(endpoint: AddEndpointToOpenApiIntention.EndpointInfo): OpenApiFileBuilder {
         pathsBuilder.addEndpoint(endpoint)
 
         addType(endpoint.returnTypeFqn)
@@ -40,7 +41,7 @@ abstract class OpenApiFileBuilder(
         return this
     }
 
-    fun addServer(serverUrl: String): OpenApiFileBuilder {
+    override fun addServer(serverUrl: String): OpenApiFileBuilder {
         serversBuilder.addServerUrl(serverUrl)
         return this
     }

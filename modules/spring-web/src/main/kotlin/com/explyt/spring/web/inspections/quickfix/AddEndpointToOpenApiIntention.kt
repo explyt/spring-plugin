@@ -10,7 +10,7 @@ import com.explyt.spring.core.inspections.utils.ExplytJsonUtil.iterateWithComma
 import com.explyt.spring.core.statistic.StatisticActionId.GUTTER_OPENAPI_GENERATE_ENDPOINT
 import com.explyt.spring.core.statistic.StatisticService
 import com.explyt.spring.web.SpringWebBundle
-import com.explyt.spring.web.builder.openapi.OpenApiBuilderFactory
+import com.explyt.spring.web.builder.openapi.yaml.OpenApiYamlFileBuilder
 import com.explyt.spring.web.builder.openapi.json.OpenApiJsonPathBuilder
 import com.explyt.spring.web.builder.openapi.json.OpenApiJsonPathHttpTypeBuilder
 import com.explyt.spring.web.builder.openapi.yaml.OpenApiYamlPathBuilder
@@ -50,7 +50,6 @@ import com.intellij.psi.SmartPointerManager
 import com.intellij.util.concurrency.AppExecutorUtil
 import org.jetbrains.kotlin.idea.core.util.toPsiDirectory
 import org.jetbrains.yaml.YAMLElementGenerator
-import org.jetbrains.yaml.YAMLFileType
 import org.jetbrains.yaml.YAMLUtil
 import org.jetbrains.yaml.psi.YAMLFile
 import org.jetbrains.yaml.psi.YAMLKeyValue
@@ -101,12 +100,10 @@ class AddEndpointToOpenApiIntention(private val endpoint: EndpointInfo) : BaseIn
 
         ApplicationManager.getApplication().invokeLater {
             if (openApiFiles.isEmpty()) {
-                val defaultFileType = YAMLFileType.YML
-
                 val rootManager = ModuleRootManager.getInstance(module)
                 val contentRoot = rootManager.contentRoots.firstOrNull() ?: return@invokeLater
 
-                val openApiFile = OpenApiBuilderFactory.getOpenApiFileBuilder(defaultFileType)
+                val openApiFile = OpenApiYamlFileBuilder()
                     .addEndpoint(endpoint)
                     .toFile("openapi", project)
 
