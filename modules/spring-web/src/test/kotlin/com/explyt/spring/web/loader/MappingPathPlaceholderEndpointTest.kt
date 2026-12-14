@@ -19,7 +19,10 @@ import com.intellij.codeInsight.daemon.LineMarkerInfo
 import com.intellij.openapi.command.WriteCommandAction
 import com.intellij.psi.JavaPsiFacade
 import com.intellij.psi.PsiDocumentManager
+import com.intellij.psi.PsiFile
 import com.intellij.psi.search.GlobalSearchScope
+import org.jetbrains.kotlin.psi.KtClass
+import org.jetbrains.kotlin.psi.KtFile
 import org.jetbrains.uast.UMethod
 import org.jetbrains.uast.toUElement
 
@@ -112,23 +115,7 @@ class MappingPathPlaceholderEndpointTest : ExplytJavaLightTestCase() {
 
     fun testKotlinControllerPathIsResolved() {
         addConfiguration("application.yml", "app:\n  shortener-path: /l\n")
-        myFixture.addFileToProject(
-            "com/example/KotlinRedirectController.kt", """
-            package com.example
-
-            import org.springframework.web.bind.annotation.GetMapping
-            import org.springframework.web.bind.annotation.PathVariable
-            import org.springframework.web.bind.annotation.RequestMapping
-            import org.springframework.web.bind.annotation.RestController
-
-            @RestController
-            @RequestMapping("\${'$'}{app.shortener-path:/d}")
-            class KotlinRedirectController {
-                @GetMapping("/{code}")
-                fun redirect(@PathVariable code: String): String = code
-            }
-            """.trimIndent()
-        )
+        addKotlinController()
 
         assertEquals("/l/{code}", redirectEndpoint().path)
     }
@@ -166,6 +153,43 @@ class MappingPathPlaceholderEndpointTest : ExplytJavaLightTestCase() {
         assertEquals("/l/{code}", handler.endpointInfo.path)
     }
 
+    fun testJavaHandlerSwaggerActionUsesTheMappingEditedAfterMarkerCreation() {
+        val file = addController(prefix = "/redirects")
+        val handler = myFixture.findClass("com.example.RedirectController")
+            .findMethodsByName("redirect", false).single()
+        val action = EndpointRunLineMarkerProvider().getInfo(handler.nameIdentifier!!)?.actions
+            ?.filterIsInstance<RunInSwaggerAction>()?.single()
+            ?: error("Expected exactly one Run in Swagger action on the Java handler")
+
+        editMapping(file, "/{code}", "/updated/{code}")
+
+        assertEquals(listOf("/redirects/updated/{code}"), action.endpoints().map { it.path })
+    }
+
+    fun testKotlinControllerSwaggerActionUsesTheMappingEditedAfterMarkerCreation() {
+        val file = addKotlinController()
+        val controller = file.declarations.single() as KtClass
+        val action = ControllerRunLineMarkerProvider().getInfo(controller.nameIdentifier!!)?.actions
+            ?.filterIsInstance<RunInSwaggerAction>()?.single()
+            ?: error("Expected exactly one Run in Swagger action on the Kotlin controller")
+
+        editMapping(file, "/{code}", "/updated/{code}")
+
+        assertEquals(listOf("/d/updated/{code}"), action.endpoints().map { it.path })
+    }
+
+    private fun editMapping(file: PsiFile, oldPath: String, newPath: String) {
+        val documents = PsiDocumentManager.getInstance(project)
+        val document = documents.getDocument(file)!!
+        val mapping = "\"$oldPath\""
+        val offset = document.text.indexOf(mapping)
+        assertTrue("Expected the original mapping in the fixture", offset >= 0)
+        WriteCommandAction.runWriteCommandAction(project) {
+            document.replaceString(offset, offset + mapping.length, "\"$newPath\"")
+        }
+        documents.commitAllDocuments()
+    }
+
     private fun redirectEndpoint(): EndpointElement =
         SpringWebEndpointsSearcher.getInstance(project).getAllEndpoints(module, listOf(EndpointType.SPRING_MVC))
             .single { it.pathTemplate.endsWith("/{code}") }
@@ -177,7 +201,26 @@ class MappingPathPlaceholderEndpointTest : ExplytJavaLightTestCase() {
         )
     }
 
-    private fun addController(prefix: String = "\${app.shortener-path:/d}") {
+    private fun addKotlinController(): KtFile =
+        myFixture.addFileToProject(
+            "com/example/KotlinRedirectController.kt", """
+            package com.example
+
+            import org.springframework.web.bind.annotation.GetMapping
+            import org.springframework.web.bind.annotation.PathVariable
+            import org.springframework.web.bind.annotation.RequestMapping
+            import org.springframework.web.bind.annotation.RestController
+
+            @RestController
+            @RequestMapping("\${'$'}{app.shortener-path:/d}")
+            class KotlinRedirectController {
+                @GetMapping("/{code}")
+                fun redirect(@PathVariable code: String): String = code
+            }
+            """.trimIndent()
+        ) as KtFile
+
+    private fun addController(prefix: String = "\${app.shortener-path:/d}") =
         myFixture.addFileToProject(
             "com/example/RedirectController.java", """
             package com.example;
@@ -197,5 +240,4 @@ class MappingPathPlaceholderEndpointTest : ExplytJavaLightTestCase() {
             }
             """.trimIndent()
         )
-    }
 }
