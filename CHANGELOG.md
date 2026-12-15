@@ -6,9 +6,12 @@
 
 ### Spring Core
 - fix: Library bean navigation works without an imported native context and finds application-provided injection and implementation targets in the static model (#909).
+- fix: The `@Profile` inspection reports empty Kotlin string literals and highlights the offending token in malformed Kotlin profile expressions (#849)
+- fix: Editing a Java `static final` field with no name now invalidates the Spring model without throwing an exception (#890)
 - fix: Autowiring inspection and bean navigation resolve inherited `@Autowired` fields and setter parameters against the concrete bean subclasses, including generic type arguments and subclasses in consuming modules (#877)
 - fix: Code Cleanup normalizes keys in `application.yml` and `application.properties` that match a metadata or `@ConfigurationProperties` name by relaxed spelling. It skips indexed and map entries, duplicate relaxed names in the same file, YAML keys affected by aliases or enclosed by a mapping with a merge key (`<<`), and renames that would edit other files; deprecated-key replacements, removals and file creation stay manual (#894)
 - feat: A placeholder such as `${EXPLYT_SERVER_HOST:0.0.0.0}` whose variable is the relaxed-binding name of its own key is shown as unused in `application.properties` and `application.yml`; a plain default can replace it, also in Code Cleanup. Bootstrap keys such as `spring.config.import` are not reported, and defaults that could change the value keep the placeholder (#395)
+- feat: The redundant environment-placeholder inspection also recognizes Spring Boot's legacy underscore-preserving variable names (such as `EXPLYT_SERVER_READ_TIMEOUT` for `explyt.server.read-timeout`) on Boot 2.0+ (#904)
 - fix: Dotted keys of enum-valued configuration maps remain one scalar map key for navigation, highlighting and completion (#856)
 - fix: Kotlin Spring beans that the all-open compiler plugin opens (`kotlin("plugin.spring")`, also applied through a version-catalog alias) are no longer reported as final, and the "must be overridable" message reads correctly (#846)
 - fix: Typing in a Java `static final` field while the IDE indexes no longer throws `IndexNotReadyException` (#833)
@@ -24,6 +27,9 @@
 - fix: An anonymous implementation of a Spring Data repository no longer breaks repository bean discovery in its module, and implementation classes are no longer listed as repository beans (#834)
 
 ### Spring Web
+- fix: Run in Swagger uses the current Spring method or controller mapping when invoked, rather than the mapping captured when the gutter appeared.
+- feat: OpenAPI JSON and YAML use the same document model, with multiline descriptions and richer schemas for nested, inherited, and recursive types.
+- feat: Run in Swagger supports HTTP Exchange and uses current mappings for JAX-RS and Retrofit previews. Existing endpoint navigation is unchanged.
 - fix: Endpoint search and URL references no longer fail on a path variable whose regex contains `?` or braces, such as `{name:.+?}`; the variable's regex itself is not checked (#889)
 - fix: Reformatting or replacing text in an OpenAPI file with the preview open no longer fails; the file is saved once after the change (#835)
 - fix: An `.http` file opened from a jar no longer fails; the run gutter and runner panel are offered only for files on disk (#836)

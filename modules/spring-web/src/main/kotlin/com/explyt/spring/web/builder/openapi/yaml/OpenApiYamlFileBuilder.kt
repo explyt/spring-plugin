@@ -5,13 +5,13 @@
 
 package com.explyt.spring.web.builder.openapi.yaml
 
-import com.explyt.spring.web.builder.openapi.OpenApiFileBuilder
+import com.explyt.spring.web.builder.openapi.LegacyOpenApiFileBuilder
 import com.intellij.openapi.project.Project
 import com.intellij.psi.PsiFileFactory
 import org.jetbrains.yaml.YAMLFileType
 import org.jetbrains.yaml.psi.YAMLFile
 
-class OpenApiYamlFileBuilder(builder: StringBuilder = StringBuilder()) : OpenApiFileBuilder(
+class OpenApiYamlFileBuilder(builder: StringBuilder = StringBuilder()) : LegacyOpenApiFileBuilder(
     OpenApiYamlPathsBuilder("", builder),
     OpenApiYamlComponentsBuilder("", builder),
     OpenApiYamlServersBuilder("", builder),

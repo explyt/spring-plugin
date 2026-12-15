@@ -19,6 +19,7 @@ import com.intellij.psi.*
 import com.intellij.psi.impl.PsiTreeChangeEventImpl
 import com.intellij.psi.impl.PsiTreeChangeEventImpl.PsiEventType.*
 import com.intellij.psi.impl.source.PsiClassReferenceType
+import com.intellij.psi.impl.source.PsiFieldImpl
 import com.intellij.psi.impl.source.PsiImmediateClassType
 import com.intellij.psi.impl.source.tree.LazyParseablePsiElement
 import com.intellij.psi.util.CachedValue
@@ -396,12 +397,15 @@ internal class MyUastPsiTreeChangeAdapter(
         return !property.isLocal && property.hasModifier(KtTokens.CONST_KEYWORD)
     }
 
-    private fun PsiField.canFeedAnAnnotationValue(): Boolean = when (val fieldType = type) {
-        is PsiPrimitiveType -> true
-        is PsiClassReferenceType, is PsiImmediateClassType ->
-            fieldType.className == CommonClassNames.JAVA_LANG_STRING_SHORT
-        is PsiClassType -> true
-        else -> false
+    private fun PsiField.canFeedAnAnnotationValue(): Boolean {
+        if (this is PsiFieldImpl && node.findChildByType(JavaTokenType.IDENTIFIER) == null) return true
+        return when (val fieldType = type) {
+            is PsiPrimitiveType -> true
+            is PsiClassReferenceType, is PsiImmediateClassType ->
+                fieldType.className == CommonClassNames.JAVA_LANG_STRING_SHORT
+            is PsiClassType -> true
+            else -> false
+        }
     }
 
     private fun isClassOrMethodCommented(event: PsiTreeChangeEvent): Boolean {

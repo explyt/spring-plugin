@@ -5,6 +5,9 @@
 
 package com.explyt.spring.web.util
 
+import com.explyt.spring.core.notifications.SpringToolNotificationGroup
+import com.explyt.spring.web.SpringWebBundle
+import com.intellij.notification.NotificationType
 import com.explyt.spring.web.builder.openapi.OpenApiBuilderFactory
 import com.explyt.spring.web.editor.openapi.OpenApiUIEditor
 import com.explyt.spring.web.inspections.quickfix.AddEndpointToOpenApiIntention
@@ -112,13 +115,33 @@ class OpenApiFileUtil {
         layout: TextEditorWithPreview.Layout,
         endpointServers: List<String>? = null
     ) {
+        createAndShow(project, layout, { endpointInfos to servers }, endpointServers)
+    }
+
+    internal fun createAndShow(
+        project: Project,
+        layout: TextEditorWithPreview.Layout,
+        resolvePreview: () -> Pair<List<AddEndpointToOpenApiIntention.EndpointInfo>, List<String>>?,
+        endpointServers: List<String>? = null
+    ) {
         ReadAction.nonBlocking(Callable {
+            val (endpointInfos, servers) = resolvePreview() ?: return@Callable null
             buildContent(endpointInfos, servers, endpointServers ?: endpointServersOf(endpointInfos))
         })
+            .withDocumentsCommitted(project)
             .inSmartMode(project)
             .expireWhen { project.isDisposed }
             .submit(AppExecutorUtil.getAppExecutorService())
             .onSuccess { content ->
+                if (content == null) {
+                    ApplicationManager.getApplication().invokeLater({
+                        SpringToolNotificationGroup.createNotification(
+                            SpringWebBundle.message("explyt.web.run.linemarker.swagger.unresolved"),
+                            NotificationType.WARNING
+                        ).notify(project)
+                    }, ModalityState.nonModal(), project.disposed)
+                    return@onSuccess
+                }
                 AppExecutorUtil.getAppExecutorService().execute {
                     val file = File.createTempFile("openapi-", ".${YAMLFileType.YML.defaultExtension}")
                     file.deleteOnExit()
@@ -163,7 +186,7 @@ class OpenApiFileUtil {
     }
 
     fun endpointServersOf(endpointInfos: List<AddEndpointToOpenApiIntention.EndpointInfo>): List<String> =
-        endpointInfos.firstOrNull()
+        endpointInfos.firstOrNull { !it.hasExplicitServer }
             ?.let { EndpointRunLineMarkerProvider.applyServerPortSettings(it.psiElement) }
             .orEmpty()
 

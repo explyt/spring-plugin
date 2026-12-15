@@ -23,6 +23,7 @@ import com.intellij.openapi.module.Module
 import com.intellij.openapi.module.ModuleUtilCore
 import com.intellij.openapi.progress.ProgressManager
 import com.intellij.psi.PsiElement
+import com.intellij.psi.SmartPointerManager
 import org.jetbrains.uast.UMethod
 import org.jetbrains.uast.getUParentForIdentifier
 
@@ -32,7 +33,17 @@ class RetrofitRunLineMarkerProvider : RunLineMarkerContributor() {
         if (!OpenApiUtils.isPreviewEditorAvailable()) return null
         if (!SpringWebUtil.isSpringWebProject(psiElement.project)) return null
         val uMethod = getUParentForIdentifier(psiElement) as? UMethod ?: return null
+        val method = uMethod.javaPsi
+        val module = ModuleUtilCore.findModuleForPsiElement(method) ?: return null
+        val (path) = getRetrofitHttpMethod(method, module) ?: return null
+        if (isAbsolutePath(path) && getServerFromPath(path) == null) return null
 
+        val pointer = SmartPointerManager.createPointer(psiElement)
+        return Info(RunInSwaggerAction { pointer.element?.takeIf { it.isValid }?.let(::resolvePreview) })
+    }
+
+    private fun resolvePreview(element: PsiElement): Pair<List<EndpointInfo>, List<String>>? {
+        val uMethod = getUParentForIdentifier(element) as? UMethod ?: return null
         val psiMethod = uMethod.javaPsi
         val module = ModuleUtilCore.findModuleForPsiElement(psiMethod) ?: return null
 
@@ -45,9 +56,7 @@ class RetrofitRunLineMarkerProvider : RunLineMarkerContributor() {
 
         val endpointInfo = getMethodEndpointInfo(uMethod, module, apiPart, requestMethod) ?: return null
 
-        return Info(
-            RunInSwaggerAction(listOf(endpointInfo), listOf(server))
-        )
+        return listOf(endpointInfo) to listOf(server)
     }
 
     private fun getMethodEndpointInfo(

@@ -13,11 +13,13 @@ import com.explyt.spring.core.language.profiles.ProfilesLanguage
 import com.intellij.codeInspection.InspectionManager
 import com.intellij.codeInspection.ProblemDescriptor
 import com.intellij.codeInspection.ProblemHighlightType
-import com.intellij.lang.java.JavaLanguage
-import com.intellij.psi.ElementManipulators
+import com.intellij.openapi.util.TextRange
 import com.intellij.psi.PsiElement
 import com.intellij.psi.PsiErrorElement
 import com.intellij.psi.PsiFileFactory
+import com.intellij.psi.PsiLanguageInjectionHost
+import com.intellij.psi.PsiLiteralExpression
+import org.jetbrains.kotlin.psi.KtStringTemplateExpression
 import org.jetbrains.uast.*
 
 
@@ -48,16 +50,10 @@ class SpringProfileAnnotationInspection : SpringBaseUastLocalInspectionTool() {
             is UCallExpression -> {
                 val profiles = attributeValue.valueArguments
                 if (profiles.isEmpty()) return noProfileProblem(attributeValue.sourcePsi, manager, isOnTheFly)
-                profiles
-                    .filterIsInstance<ULiteralExpression>()
-                    .flatMap { collectProblems(it, manager, isOnTheFly) }
-                    .toTypedArray()
+                profiles.flatMap { collectProblems(it, manager, isOnTheFly) }.toTypedArray()
             }
 
-            is ULiteralExpression -> collectProblems(attributeValue, manager, isOnTheFly).toTypedArray()
-
-            else -> emptyArray()
-
+            else -> collectProblems(attributeValue, manager, isOnTheFly).toTypedArray()
         }
     }
 
@@ -73,10 +69,18 @@ class SpringProfileAnnotationInspection : SpringBaseUastLocalInspectionTool() {
     }
 
     private fun collectProblems(
-        attributeValue: ULiteralExpression, manager: InspectionManager, isOnTheFly: Boolean
+        attributeValue: UExpression, manager: InspectionManager, isOnTheFly: Boolean
     ): List<ProblemDescriptor> {
-        val sourcePsi = attributeValue.sourcePsi ?: return listOf()
-        val valueText = ElementManipulators.getValueText(sourcePsi)
+        val sourcePsi = when (val source = attributeValue.sourcePsi) {
+            is PsiLiteralExpression -> (source as? PsiLanguageInjectionHost)?.takeIf { source.value is String }
+            is KtStringTemplateExpression -> source.takeUnless { it.hasInterpolation() }
+            else -> null
+        } ?: return emptyList()
+        val escaper = sourcePsi.createLiteralTextEscaper()
+        val valueRange = escaper.relevantTextRange
+        val decoded = StringBuilder()
+        if (!escaper.decode(valueRange, decoded)) return emptyList()
+        val valueText = decoded.toString()
         if (valueText.isEmpty()) {
             return listOf(
                 manager.createProblemDescriptor(
@@ -90,24 +94,15 @@ class SpringProfileAnnotationInspection : SpringBaseUastLocalInspectionTool() {
             .createFileFromText(ProfilesLanguage.INSTANCE, valueText).children
             .filterIsInstance<PsiErrorElement>()
         if (errorElements.isEmpty()) return emptyList()
-        val referenceOffset = getElementOffset(sourcePsi, attributeValue)
-        val problems = ArrayList<ProblemDescriptor>(errorElements.size)
-        for (errorElement in errorElements) {
+        return errorElements.mapNotNull { errorElement ->
             val errorRange = errorElement.textRange
-            problems += manager.createProblemDescriptor(
-                sourcePsi, errorRange.shiftRight(referenceOffset),
+            val start = escaper.getOffsetInHost(errorRange.startOffset, valueRange)
+            val end = escaper.getOffsetInHost(errorRange.endOffset, valueRange)
+            if (start < valueRange.startOffset || end < start || end > valueRange.endOffset) return@mapNotNull null
+            manager.createProblemDescriptor(
+                sourcePsi, TextRange(start, end),
                 errorElement.errorDescription, ProblemHighlightType.GENERIC_ERROR, isOnTheFly
             )
-        }
-        return problems
-    }
-
-    private fun getElementOffset(sourcePsi: PsiElement, annotation: UElement): Int {
-        if (annotation.lang != JavaLanguage.INSTANCE) return 0
-        return try {
-            ElementManipulators.getOffsetInElement(sourcePsi)
-        } catch (e: Exception) {
-            0
         }
     }
 }
