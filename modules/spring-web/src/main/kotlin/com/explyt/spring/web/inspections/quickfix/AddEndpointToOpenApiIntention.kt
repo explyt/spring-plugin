@@ -47,6 +47,7 @@ import com.intellij.psi.PsiDocumentManager
 import com.intellij.psi.PsiElement
 import com.intellij.psi.PsiFile
 import com.intellij.psi.SmartPointerManager
+import com.intellij.psi.SmartPsiElementPointer
 import com.intellij.util.concurrency.AppExecutorUtil
 import org.jetbrains.kotlin.idea.core.util.toPsiDirectory
 import org.jetbrains.yaml.YAMLElementGenerator
@@ -81,34 +82,52 @@ class AddEndpointToOpenApiIntention(private val endpoint: EndpointInfo) : BaseIn
     override fun invoke(project: Project, editor: Editor?, file: PsiFile?) {
         val module = ModuleUtilCore.findModuleForPsiElement(endpoint.psiElement) ?: return
 
-        ReadAction.nonBlocking<Pair<List<PsiFile>, EndpointInfo>> {
+        val pointer = SmartPointerManager.createPointer(endpoint.psiElement)
+        ReadAction.nonBlocking<PreparedSpec?> {
+            val source = pointer.element ?: return@nonBlocking null
             val openApiFiles = (findOpenApiYamlData(project) + findOpenApiJsonData(project))
                 .map { it.psiFile }
                 .filter { ModuleUtilCore.findModuleForFile(it) == module }
-            openApiFiles to endpoint.copy(requestMethods = openApiMethodsOf(endpoint.path, endpoint.requestMethods, module))
+            val documented = endpoint.copy(
+                psiElement = source,
+                requestMethods = openApiMethodsOf(endpoint.path, endpoint.requestMethods, module)
+            )
+            val newFile = if (openApiFiles.isEmpty()) {
+                OpenApiBuilderFactory.getOpenApiFileBuilder(YAMLFileType.YML)
+                    .addEndpoint(documented)
+                    .toFile("openapi", project)
+                    .let { SmartPointerManager.createPointer(it) }
+            } else null
+            PreparedSpec(openApiFiles, documented, newFile)
         }
-            .finishOnUiThread(ModalityState.current()) { (openApiFiles, documentedEndpoint) ->
-                proceedFiles(openApiFiles, documentedEndpoint, module)
+            .withDocumentsCommitted(project)
+            .expireWith(module)
+            .finishOnUiThread(ModalityState.current()) { spec ->
+                if (spec != null) proceedFiles(spec, module)
             }
             .inSmartMode(project)
             .submit(AppExecutorUtil.getAppExecutorService())
     }
 
-    private fun proceedFiles(openApiFiles: List<PsiFile>, endpoint: EndpointInfo, module: Module) {
+    private data class PreparedSpec(
+        val files: List<PsiFile>,
+        val endpoint: EndpointInfo,
+        val newFile: SmartPsiElementPointer<PsiFile>?
+    )
+
+    private fun proceedFiles(spec: PreparedSpec, module: Module) {
+        val (openApiFiles, endpoint, newFile) = spec
         StatisticService.getInstance().addActionUsage(GUTTER_OPENAPI_GENERATE_ENDPOINT)
 
         val project = module.project
 
         ApplicationManager.getApplication().invokeLater {
+            if (module.isDisposed || !endpoint.psiElement.isValid) return@invokeLater
             if (openApiFiles.isEmpty()) {
-                val defaultFileType = YAMLFileType.YML
-
                 val rootManager = ModuleRootManager.getInstance(module)
                 val contentRoot = rootManager.contentRoots.firstOrNull() ?: return@invokeLater
 
-                val openApiFile = OpenApiBuilderFactory.getOpenApiFileBuilder(defaultFileType)
-                    .addEndpoint(endpoint)
-                    .toFile("openapi", project)
+                val openApiFile = newFile?.element ?: return@invokeLater
 
                 WriteCommandAction.writeCommandAction(project).run<RuntimeException> {
                     val resourcesPath = "${contentRoot.path}/src/main/resources"

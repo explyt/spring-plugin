@@ -10,6 +10,8 @@ import com.explyt.spring.test.TestLibrary
 import com.explyt.spring.web.providers.ControllerEndpointActionsLineMarkerProvider
 import com.explyt.spring.web.providers.EndpointIconGutterHandler
 import com.explyt.spring.web.providers.EndpointUsageSearcher
+import com.fasterxml.jackson.databind.ObjectMapper
+import com.fasterxml.jackson.dataformat.yaml.YAMLFactory
 import com.intellij.codeInsight.daemon.LineMarkerInfo
 import com.intellij.openapi.application.impl.NonBlockingReadActionImpl
 import com.intellij.openapi.roots.ModuleRootManager
@@ -46,6 +48,31 @@ class AddEndpointToOpenApiIntentionSpecLookupTest : ExplytMultiModuleTestCase() 
             1, EndpointUsageSearcher.findOpenApiYamlEndpoints("/item", listOf("GET"), module).size
         )
         assertFalse(intention.isAvailable(project, null, null))
+    }
+
+    fun testNewSpecPreservesMultilineDescriptionAndNestedProperties() {
+        addFileToModule(module, "com/example/Item.java", """
+            package com.example;
+            public class Item { public Details details; }
+            class Details { public int count; }
+        """.trimIndent())
+        val endpoint = itemEndpoint().copy(returnTypeFqn = "com.example.Item", description = "first\nsecond")
+        val intention = AddEndpointToOpenApiIntention(endpoint)
+        assertTrue(intention.isAvailable(project, null, null))
+        val root = ModuleRootManager.getInstance(module).contentRoots.first()
+        val path = "src/main/resources/static/openapi.yml"
+        assertNull(root.findFileByRelativePath(path))
+
+        intention.invoke(project, null, null)
+        NonBlockingReadActionImpl.waitForAsyncTaskCompletion()
+        PlatformTestUtil.dispatchAllInvocationEventsInIdeEventQueue()
+        PlatformTestUtil.dispatchAllInvocationEventsInIdeEventQueue()
+
+        val spec = checkNotNull(root.findFileByRelativePath(path))
+        val text = checkNotNull(PsiManager.getInstance(project).findFile(spec)).text
+        val document = ObjectMapper(YAMLFactory()).readTree(text)
+        assertEquals(endpoint.description, document.at("/paths/~1item/get/description").asText())
+        assertEquals("integer", document.at("/components/schemas/Details/properties/count/type").asText())
     }
 
     fun testActionAddsTheEndpointToTheOnlyJsonSpec() {

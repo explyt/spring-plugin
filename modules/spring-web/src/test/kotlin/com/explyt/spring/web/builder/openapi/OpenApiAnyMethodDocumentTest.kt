@@ -13,7 +13,9 @@ import com.explyt.spring.web.providers.RunInSwaggerAction
 import com.explyt.spring.web.util.OpenApiFileUtil
 import com.explyt.spring.web.util.SpringWebUtil
 import com.fasterxml.jackson.core.JsonParser
+import com.fasterxml.jackson.databind.JsonNode
 import com.fasterxml.jackson.databind.ObjectMapper
+import com.fasterxml.jackson.dataformat.yaml.YAMLFactory
 import com.intellij.json.JsonFileType
 import com.intellij.psi.JavaPsiFacade
 import com.intellij.psi.PsiElement
@@ -139,6 +141,195 @@ class OpenApiAnyMethodDocumentTest : ExplytKotlinLightTestCase() {
         val expected = mapOf("/x" to listOf("get" to "read", "post" to "write"))
         assertEquals(expected, yamlOperations(listOf(get, post)))
         assertEquals(expected, strictJsonOperations(listOf(get, post)))
+    }
+
+    fun testPreviewFormatsPreserveGetAndPostOnTheSamePath() {
+        addJavaGetAndPostController()
+        val endpoints = listOf("read", "write").map { endpointInfoOf("com.example.JavaGetAndPostController", it) }
+        val yaml = previewDocument(endpoints)
+        val json = strictMapper(ObjectMapper()).readTree(
+            endpoints.fold(OpenApiBuilderFactory.getOpenApiFileBuilder(JsonFileType.INSTANCE)
+                .addServer(OpenApiFileUtil.DEFAULT_SERVER)) { builder, endpoint -> builder.addEndpoint(endpoint) }.toString()
+        )
+        for (document in listOf(yaml, json)) {
+            assertEquals(setOf("/x"), document.path("paths").fieldNames().asSequence().toSet())
+            val path = document.at("/paths/~1x")
+            assertEquals(setOf("get", "post"), path.fieldNames().asSequence().toSet())
+            assertEquals("read", path.at("/get/operationId").asText())
+            assertEquals("write", path.at("/post/operationId").asText())
+            assertEquals(OpenApiFileUtil.DEFAULT_SERVER, document.at("/servers/0/url").asText())
+        }
+        assertEquals(yaml, json)
+    }
+
+    fun testPreviewPreservesEscapedDescription() {
+        addJavaGetAndPostController()
+        val description = "Quoted \"value\" and C:\\temp # literal\nsecond line"
+        val endpoint = endpointInfoOf("com.example.JavaGetAndPostController", "read").copy(description = description)
+
+        assertEquals(description, previewDocument(listOf(endpoint)).at("/paths/~1x/get/description").asText())
+    }
+
+    fun testPreviewPreservesOptionalResponsePayloadType() {
+        myFixture.addFileToProject(
+            "com/example/OptionalController.java", """
+            package com.example;
+            import java.util.Optional;
+            import org.springframework.web.bind.annotation.GetMapping;
+            import org.springframework.web.bind.annotation.RestController;
+            @RestController
+            public class OptionalController {
+                @GetMapping(path = "/name", produces = "application/json")
+                public Optional<String> name() { return Optional.of("sample"); }
+            }
+            """.trimIndent()
+        )
+        val endpoint = endpointInfoOf("com.example.OptionalController", "name")
+        val document = previewDocument(listOf(endpoint))
+
+        assertEquals("string", responseSchema(document, "name").path("type").asText())
+    }
+
+    fun testPreviewIncludesNestedJavaObjectFields() {
+        addJavaSchemaController()
+        val endpoint = endpointInfoOf("com.example.SchemaController", "nested")
+        val document = previewDocument(listOf(endpoint))
+        val nested = resolveSchema(document, responseSchema(document, "nested")).at("/properties/address")
+
+        assertEquals("string", resolveSchema(document, nested).at("/properties/city/type").asText())
+    }
+
+    fun testPreviewSubstitutesInheritedGenericFieldInKotlinDto() {
+        myFixture.addFileToProject(
+            "com/example/KotlinSchemaController.kt", """
+            package com.example
+            import org.springframework.web.bind.annotation.GetMapping
+            import org.springframework.web.bind.annotation.RestController
+            open class Envelope<T>(val payload: T)
+            class StringEnvelope : Envelope<String>("sample")
+            @RestController
+            class KotlinSchemaController {
+                @GetMapping("/generic", produces = ["application/json"])
+                fun generic(): StringEnvelope = StringEnvelope()
+            }
+            """.trimIndent()
+        )
+        val endpoint = endpointInfoOf("com.example.KotlinSchemaController", "generic")
+        val document = previewDocument(listOf(endpoint))
+
+        assertEquals("string", resolveSchema(document, responseSchema(document, "generic"))
+            .at("/properties/payload/type").asText())
+    }
+
+    fun testPreviewKeepsDistinctReferencesForRecursiveAndSameNamedDtos() {
+        addJavaSchemaController()
+        myFixture.addFileToProject("other/Node.java", "package other; public class Node { public int count; }")
+        val endpoints = listOf("recursive", "other").map { endpointInfoOf("com.example.SchemaController", it) }
+        val document = previewDocument(endpoints)
+        val node = responseSchema(document, "recursive")
+        val other = responseSchema(document, "other")
+        val nodeRef = node.path("${'$'}ref").asText()
+        val otherRef = other.path("${'$'}ref").asText()
+        assertTrue("Expected two distinct component refs, got '$nodeRef' and '$otherRef'",
+            nodeRef.startsWith("#/components/schemas/") && otherRef.startsWith("#/components/schemas/") && nodeRef != otherRef)
+        assertEquals(nodeRef, resolveSchema(document, node).at("/properties/next/${'$'}ref").asText())
+        assertEquals("integer", resolveSchema(document, other).at("/properties/count/type").asText())
+    }
+
+    fun testPreviewParameterSchemas() {
+        val document = typedDocument("search")
+        val parameters = document.at("/paths/~1search/get/parameters").associateBy { it.path("name").asText() }
+        assertEquals(setOf("count", "names", "mode"), parameters.keys)
+        assertEquals("integer", parameters.getValue("count").at("/schema/type").asText())
+        assertEquals("array", parameters.getValue("names").at("/schema/type").asText())
+        assertEquals("string", parameters.getValue("names").at("/schema/items/type").asText())
+        assertEquals(listOf("ON", "OFF"), parameters.getValue("mode").at("/schema/enum").map { it.asText() })
+    }
+
+    fun testPreviewMapCollectionResponse() {
+        val schema = responseSchema(typedDocument("groups"), "groups")
+        assertEquals("object", schema.path("type").asText())
+        assertEquals("array", schema.at("/additionalProperties/type").asText())
+        assertEquals("integer", schema.at("/additionalProperties/items/type").asText())
+    }
+
+    fun testPreviewVoidResponsesHaveNoBody() {
+        val document = typedDocument("empty", "wrapped")
+        for (name in listOf("empty", "wrapped")) {
+            val responses = document.at("/paths/~1$name/get/responses")
+            assertEquals(1, responses.size())
+            assertFalse("Unexpected content for $name: $responses", responses.single().has("content"))
+        }
+    }
+
+    private fun typedDocument(vararg methods: String): JsonNode {
+        myFixture.addFileToProject("com/example/TypedController.java", """
+            package com.example;
+            import java.util.List;
+            import java.util.Map;
+            import org.springframework.http.ResponseEntity;
+            import org.springframework.web.bind.annotation.*;
+            enum Mode { ON, OFF }
+            @RestController
+            public class TypedController {
+                @GetMapping("/search") public String search(@RequestParam int count,
+                    @RequestParam List<String> names, @RequestParam Mode mode) { return ""; }
+                @GetMapping("/groups") public Map<String, List<Integer>> groups() { return null; }
+                @GetMapping("/empty") public void empty() {}
+                @GetMapping("/wrapped") public ResponseEntity<Void> wrapped() { return null; }
+            }
+        """.trimIndent())
+        val endpoints = methods.map { endpointInfoOf("com.example.TypedController", it) }
+        val json = OpenApiBuilderFactory.getOpenApiFileBuilder(JsonFileType.INSTANCE)
+            .addServer(OpenApiFileUtil.DEFAULT_SERVER)
+        endpoints.forEach { json.addEndpoint(it) }
+        val yaml = previewDocument(endpoints)
+        assertEquals(yaml, strictMapper(ObjectMapper()).readTree(json.toString()))
+        return yaml
+    }
+
+    private fun addJavaSchemaController() {
+        myFixture.addFileToProject(
+            "com/example/SchemaController.java", """
+            package com.example;
+            import org.springframework.web.bind.annotation.GetMapping;
+            import org.springframework.web.bind.annotation.RestController;
+            @RestController
+            public class SchemaController {
+                @GetMapping(path = "/nested", produces = "application/json")
+                public Customer nested() { return null; }
+                @GetMapping(path = "/recursive", produces = "application/json")
+                public Node recursive() { return null; }
+                @GetMapping(path = "/other", produces = "application/json")
+                public other.Node other() { return null; }
+            }
+            class Customer { public Address address; }
+            class Address { public String city; }
+            class Node { public Node next; }
+            """.trimIndent()
+        )
+    }
+
+    private fun previewDocument(endpoints: List<EndpointInfo>): JsonNode {
+        val preview = OpenApiFileUtil.INSTANCE
+        val buildContent = OpenApiFileUtil::class.java.getDeclaredMethod(
+            "buildContent", List::class.java, List::class.java, List::class.java
+        ).apply { isAccessible = true }
+        val text = buildContent.invoke(preview, endpoints, emptyList<String>(), emptyList<String>()) as String
+        return strictMapper(ObjectMapper(YAMLFactory())).readTree(text)
+    }
+
+    private fun strictMapper(mapper: ObjectMapper): ObjectMapper =
+        mapper.enable(JsonParser.Feature.STRICT_DUPLICATE_DETECTION)
+
+    private fun responseSchema(document: JsonNode, path: String): JsonNode =
+        document.at("/paths/~1$path/get/responses/200/content/application~1json/schema").also {
+            assertTrue("Missing JSON response schema for /$path in $document", it.isObject)
+        }
+
+    private fun resolveSchema(document: JsonNode, schema: JsonNode): JsonNode {
+        val reference = schema.path("${'$'}ref").asText()
+        return if (reference.startsWith("#/")) document.at(reference.removePrefix("#")) else schema
     }
 
     private fun sharedPathEndpoints(className: String): List<EndpointInfo> {
