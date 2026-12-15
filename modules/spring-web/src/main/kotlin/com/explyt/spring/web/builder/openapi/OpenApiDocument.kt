@@ -62,9 +62,9 @@ internal class OpenApiDocument private constructor(private val value: Map<String
             put("operationId", endpoint.methodName)
             put("description", endpoint.description.ifBlank { endpoint.methodName })
             val parameters = buildList {
-                for (parameter in endpoint.pathVariables) add(parameter("path", parameter))
-                for (parameter in endpoint.requestParameters) add(parameter("query", parameter))
-                for (parameter in endpoint.requestHeaders) add(parameter("header", parameter))
+                for (parameter in endpoint.pathVariables) add(schemas.parameter("path", parameter))
+                for (parameter in endpoint.requestParameters) add(schemas.parameter("query", parameter))
+                for (parameter in endpoint.requestHeaders) add(schemas.parameter("header", parameter))
             }
             if (parameters.isNotEmpty()) put("parameters", parameters)
             endpoint.requestBodyInfo?.let { body ->
@@ -74,19 +74,23 @@ internal class OpenApiDocument private constructor(private val value: Map<String
                     "content" to content(endpoint.consumes, schemas.schema(body.typeFqn, endpoint.psiElement))
                 ))
             }
-            put("responses", mapOf("200" to mapOf(
-                "description" to "Ok",
-                "content" to content(endpoint.produces, schemas.schema(endpoint.returnTypeFqn, endpoint.psiElement))
-            )))
+            val response = buildMap<String, Any> {
+                put("description", "Ok")
+                when (endpoint.returnTypeFqn) {
+                    "void", "java.lang.Void", "kotlin.Unit" -> Unit
+                    else -> put("content", content(endpoint.produces, schemas.schema(endpoint.returnTypeFqn, endpoint.psiElement)))
+                }
+            }
+            put("responses", mapOf("200" to response))
         }
 
-        private fun parameter(position: String, parameter: PathArgumentInfo): Map<String, Any> = mapOf(
+        private fun OpenApiDocumentSchemas.parameter(position: String, parameter: PathArgumentInfo): Map<String, Any> = mapOf(
             "name" to parameter.name,
             "in" to position,
             "description" to parameter.name,
             "required" to (position == "path" || parameter.isRequired),
             "schema" to buildMap {
-                putAll(OpenApiDocumentSchemas.scalar(parameter.typeFqn) ?: mapOf("type" to "string"))
+                putAll(schema(parameter.typeFqn, parameter.psiElement))
                 parameter.defaultValue?.takeIf { it.isNotBlank() }?.let { put("default", it) }
             }
         )
