@@ -8,9 +8,15 @@ package com.explyt.spring.core.tracker.java
 import com.explyt.spring.core.action.UastModelTrackerInvalidateAction
 import com.explyt.spring.core.tracker.ModificationTrackerManager
 import com.explyt.spring.test.util.computeInDumbModeWithColdLibraryCaches
+import com.intellij.openapi.command.WriteCommandAction
+import com.intellij.psi.JavaTokenType
 import com.intellij.psi.PsiClassType
 import com.intellij.psi.PsiDocumentManager
 import com.intellij.psi.PsiJavaFile
+import com.intellij.psi.PsiManager
+import com.intellij.psi.PsiModifier
+import com.intellij.psi.PsiTreeChangeAdapter
+import com.intellij.psi.PsiTreeChangeEvent
 import com.intellij.testFramework.LightPlatformCodeInsightTestCase
 import com.intellij.testFramework.LightProjectDescriptor
 import com.intellij.testFramework.fixtures.LightJavaCodeInsightFixtureTestCase
@@ -234,6 +240,37 @@ class ExplytModelModificationTrackerTest : LightJavaCodeInsightFixtureTestCase()
         )
         assertFieldTypeResolvesTo("java.lang.String")
         runModificationTriggeredTest()
+    }
+
+    fun testJavaRemoveStringConstantName() {
+        val file = myFixture.configureByText(
+            "MyPaths.java",
+            "public final class MyPaths { public static final String PATH; }"
+        ) as PsiJavaFile
+        assertFieldTypeResolvesTo("java.lang.String")
+        val field = file.classes.single().fields.single()
+        assertTrue("The edit must run on physical Java PSI", file.isPhysical)
+        assertTrue(field.hasModifierProperty(PsiModifier.STATIC))
+        assertTrue(field.hasModifierProperty(PsiModifier.FINAL))
+        val identifier = requireNotNull(field.nameIdentifier)
+        var removedIdentifierFromField = false
+        PsiManager.getInstance(project).addPsiTreeChangeListener(object : PsiTreeChangeAdapter() {
+            override fun childRemoved(event: PsiTreeChangeEvent) {
+                if (event.file === file && event.parent === field && event.child === identifier) {
+                    removedIdentifierFromField = true
+                }
+            }
+        }, testRootDisposable)
+        val tracker = ModificationTrackerManager.getInstance(project).getUastModelAndLibraryTracker()
+        val before = tracker.getOnlyModelModificationCount()
+
+        WriteCommandAction.runWriteCommandAction(project) {
+            field.node.removeChild(identifier.node)
+        }
+
+        assertTrue("The physical edit must emit a child removal within the field", removedIdentifierFromField)
+        assertNull("The field must survive without an identifier", field.node.findChildByType(JavaTokenType.IDENTIFIER))
+        assertTrue("The nameless String field edit must invalidate the model", tracker.getOnlyModelModificationCount() > before)
     }
 
     fun testJavaEditStringConstantInitializerInDumbMode() {
