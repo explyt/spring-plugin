@@ -87,9 +87,10 @@ object ResourceFileInspectionUtil {
         batchSafe: Boolean = true,
     ): List<ProblemDescriptor> {
         if (!text.startsWith(PREFIX_CLASSPATH) && !text.startsWith(PREFIX_CLASSPATH_STAR)) return emptyList()
+        val textWithoutPrefix = getTextValue(text)
+        if ('*' in textWithoutPrefix || '?' in textWithoutPrefix) return emptyList()
         val module = ModuleUtilCore.findModuleForPsiElement(element) ?: return emptyList()
         val rootPaths = getRootPaths(module)
-        val textWithoutPrefix = getTextValue(text)
         return getPsiFileProblemFix(rootPaths, textWithoutPrefix, languageFileType, element, manager, isOnTheFly, batchSafe)
     }
 
@@ -149,7 +150,7 @@ object ResourceFileInspectionUtil {
         val highlightType = if (languageFileType == XmlFileType.INSTANCE)
             ProblemHighlightType.GENERIC_ERROR else ProblemHighlightType.WARNING
 
-        val pathToFile = getPathToFile(textWithoutPrefix)
+        val pathToFile = getPathToFile(textWithoutPrefix) ?: return emptyList()
         val fileName = pathToFile.lastOrNull()?.toString() ?: return emptyList()
         val fileDirs = pathToFile.parent?.toList()?.map { it.toString() }?.toTypedArray() ?: emptyArray()
 
@@ -172,14 +173,14 @@ object ResourceFileInspectionUtil {
         )
     }
 
-    private fun getPathToFile(textWithoutPrefix: String): Path {
-        val path = Path.of(textWithoutPrefix)
-        if (!path.isAbsolute) return path
-        return try {
-            path.subpath(0, path.nameCount)
-        } catch (e: Exception) {
-            path
+    private fun getPathToFile(textWithoutPrefix: String): Path? {
+        val path = try {
+            Path.of(textWithoutPrefix)
+        } catch (_: java.nio.file.InvalidPathException) {
+            return null
         }
+        if (!path.isAbsolute || path.nameCount == 0) return path
+        return path.subpath(0, path.nameCount)
     }
 
     private fun getText(languageFileType: LanguageFileType, project: Project): String {
