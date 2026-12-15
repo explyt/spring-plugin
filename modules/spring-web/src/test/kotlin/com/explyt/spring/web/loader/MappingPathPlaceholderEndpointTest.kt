@@ -235,7 +235,7 @@ class MappingPathPlaceholderEndpointTest : ExplytJavaLightTestCase() {
         })
         val context = SimpleDataContext.getSimpleContext(CommonDataKeys.PROJECT, project)
         action.actionPerformed(TestActionEvent.createTestEvent(action, context))
-        NonBlockingReadActionImpl.waitForAsyncTaskCompletion()
+        PlatformTestUtil.waitWithEventsDispatching("Expected the Swagger preview warning", { warnings.isNotEmpty() }, 20)
         PlatformTestUtil.dispatchAllEventsInIdeEventQueue()
         assertEquals(listOf("Cannot open Swagger preview. Check the endpoint mapping and its resolved URL."), warnings)
     }
