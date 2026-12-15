@@ -5,6 +5,7 @@
 ## [Unreleased]
 
 ### Spring Core
+- fix: The `@Profile` inspection reports empty Kotlin string literals and highlights the offending token in malformed Kotlin profile expressions (#849)
 - fix: Editing a Java `static final` field with no name now invalidates the Spring model without throwing an exception (#890)
 - fix: Autowiring inspection and bean navigation resolve inherited `@Autowired` fields and setter parameters against the concrete bean subclasses, including generic type arguments and subclasses in consuming modules (#877)
 - fix: Code Cleanup normalizes keys in `application.yml` and `application.properties` that match a metadata or `@ConfigurationProperties` name by relaxed spelling. It skips indexed and map entries, duplicate relaxed names in the same file, YAML keys affected by aliases or enclosed by a mapping with a merge key (`<<`), and renames that would edit other files; deprecated-key replacements, removals and file creation stay manual (#894)
