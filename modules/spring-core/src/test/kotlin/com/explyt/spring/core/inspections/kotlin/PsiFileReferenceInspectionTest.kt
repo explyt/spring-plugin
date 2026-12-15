@@ -40,13 +40,33 @@ class PsiFileReferenceInspectionTest : ExplytInspectionKotlinTestCase() {
         assertNoCreateFileFix("classpath*:templates/*.xml")
     }
 
+    fun testQuestionMarkWildcardDoesNotOfferCreateFile() {
+        assertNoCreateFileFix("classpath:templates/template?.xml")
+    }
+
     fun testMissingLiteralResourceOffersCreateFile() {
-        val problem = inspectResource("classpath:templates/missing.xml").single()
+        assertMissingLiteralResourceOffersCreateFile("classpath:templates/missing.xml")
+    }
+
+    fun testMissingClasspathStarLiteralResourceOffersCreateFile() {
+        assertMissingLiteralResourceOffersCreateFile("classpath*:templates/missing.xml")
+    }
+
+    private fun assertMissingLiteralResourceOffersCreateFile(location: String) {
+        val problem = inspectResource(location).single()
         assertEquals("Cannot resolve file 'missing.xml'", problem.descriptionTemplate)
         assertEquals(1, problem.fixes.orEmpty().filterIsInstance<CreateFilePathFix>().size)
     }
 
     fun testExistingLiteralResourceIsNotFlagged() {
+        assertExistingLiteralResourceIsNotFlagged("classpath:templates/existing.xml")
+    }
+
+    fun testExistingClasspathStarLiteralResourceIsNotFlagged() {
+        assertExistingLiteralResourceIsNotFlagged("classpath*:templates/existing.xml")
+    }
+
+    private fun assertExistingLiteralResourceIsNotFlagged(location: String) {
         val directory = FileUtil.createTempDirectory("inspection-resources", null).canonicalFile
         VfsRootAccess.allowRootAccess(testRootDisposable, directory.path)
         try {
@@ -55,7 +75,7 @@ class PsiFileReferenceInspectionTest : ExplytInspectionKotlinTestCase() {
             resource.writeText("<template/>")
             val root = requireNotNull(LocalFileSystem.getInstance().refreshAndFindFileByIoFile(directory))
             PsiTestUtil.addSourceRoot(module, root)
-            assertTrue(inspectResource("classpath:templates/existing.xml").isEmpty())
+            assertTrue("Existing resource must not be flagged: $location", inspectResource(location).isEmpty())
         } finally {
             ModuleRootModificationUtil.updateModel(module) { model ->
                 model.contentEntries.find { it.file?.path == directory.path }?.let(model::removeContentEntry)
