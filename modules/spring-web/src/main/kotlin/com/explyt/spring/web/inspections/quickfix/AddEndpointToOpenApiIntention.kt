@@ -368,6 +368,7 @@ class AddEndpointToOpenApiIntention(private val endpoint: EndpointInfo) : BaseIn
         val requestHeaders: Collection<SpringWebUtil.PathArgumentInfo> = emptyList(),
         val produces: Collection<String> = emptyList(),
         val consumes: Collection<String> = emptyList(),
+        val hasExplicitServer: Boolean = false,
     )
 
 }

@@ -186,7 +186,7 @@ class OpenApiFileUtil {
     }
 
     fun endpointServersOf(endpointInfos: List<AddEndpointToOpenApiIntention.EndpointInfo>): List<String> =
-        endpointInfos.firstOrNull()
+        endpointInfos.firstOrNull { !it.hasExplicitServer }
             ?.let { EndpointRunLineMarkerProvider.applyServerPortSettings(it.psiElement) }
             .orEmpty()
 

@@ -245,6 +245,8 @@
                                   implementationClass="com.explyt.spring.web.providers.JaxRsRunLineMarkerProvider"/>
         <runLineMarkerContributor language="UAST"
                                   implementationClass="com.explyt.spring.web.providers.RetrofitRunLineMarkerProvider"/>
+        <runLineMarkerContributor language="UAST"
+                                  implementationClass="com.explyt.spring.web.providers.HttpExchangeRunLineMarkerProvider"/>
         <runLineMarkerContributor language="HTTP-EXPLYT"
                                   implementationClass="com.explyt.spring.web.providers.HttpRunLineMarkerProvider"/>
 

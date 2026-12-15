@@ -43,42 +43,9 @@ class HttpExchangeEndpointActionsLineMarkerProvider : LineMarkerProviderDescript
         ProgressManager.checkCanceled()
 
         val uMethod = getUParentForIdentifier(psiElement) as? UMethod ?: return null
-        val psiMethod = uMethod.javaPsi
-
-        val module = ModuleUtilCore.findModuleForPsiElement(psiElement) ?: return null
-
-        if (!psiMethod.isMetaAnnotatedBy(SpringWebClasses.HTTP_EXCHANGE)) return null
-        val psiClass = psiMethod.containingClass ?: return null
-        val className = psiClass.name ?: return null
-
-        val exchangeMah = MetaAnnotationsHolder.of(module, SpringWebClasses.HTTP_EXCHANGE)
-        val exchange = HttpExchanges.exchangeOf(psiMethod, exchangeMah) as? Mapped ?: return null
-        val path = exchange.urls.firstOrNull().orEmpty()
-        if (OpenApiUtils.isAbsolutePath(path)) return null
-
-        val typeExchange = HttpExchanges.exchangeOf(psiClass, exchangeMah) as? Mapped ?: return null
-        val prefix = typeExchange.urls.firstOrNull().orEmpty()
-        if (OpenApiUtils.isAbsolutePath(prefix)) return null
-
-        val fullPath = SpringWebUtil.simplifyUrl("$prefix/$path")
-        val requestMethods = exchange.methods
-
-        val description = uMethod.comments.firstOrNull()?.getCommentText() ?: ""
-        val returnTypeFqn = SpringWebUtil.getTypeFqn(HandlerSignature.declaredReturnType(psiMethod), psiMethod.language)
-
-        val endpointElement = EndpointInfo(
-            fullPath,
-            requestMethods,
-            psiElement,
-            uMethod.name,
-            className.lowercaseFirstChar(),
-            description,
-            returnTypeFqn,
-            SpringWebUtil.collectPathVariables(psiMethod),
-            SpringWebUtil.collectRequestParameters(psiMethod),
-            SpringWebUtil.getRequestBodyInfo(psiMethod),
-            SpringWebUtil.collectRequestHeaders(psiMethod)
-        )
+        val route = httpExchangeRoute(uMethod, psiElement) ?: return null
+        if (OpenApiUtils.isAbsolutePath(route.path) || OpenApiUtils.isAbsolutePath(route.prefix)) return null
+        val endpointElement = httpExchangeEndpoint(uMethod, psiElement, route, "${route.prefix}/${route.path}")
 
         return LineMarkerInfo(
             psiElement,
@@ -91,4 +58,53 @@ class HttpExchangeEndpointActionsLineMarkerProvider : LineMarkerProviderDescript
         )
     }
 
+}
+
+internal data class HttpExchangeRoute(
+    val path: String,
+    val prefix: String,
+    val methods: List<String>,
+    val tag: String
+)
+
+internal fun httpExchangeRoute(method: UMethod, anchor: PsiElement, forPreview: Boolean = false): HttpExchangeRoute? {
+    val psiMethod = method.javaPsi
+    val module = ModuleUtilCore.findModuleForPsiElement(anchor) ?: return null
+    if (!psiMethod.isMetaAnnotatedBy(SpringWebClasses.HTTP_EXCHANGE)) return null
+    val psiClass = psiMethod.containingClass ?: return null
+    val className = psiClass.name ?: return null
+    val exchangeMah = MetaAnnotationsHolder.of(module, SpringWebClasses.HTTP_EXCHANGE)
+    val exchange = HttpExchanges.exchangeOf(psiMethod, exchangeMah) as? Mapped ?: return null
+    val typeExchange = HttpExchanges.exchangeOf(psiClass, exchangeMah) as? Mapped ?: return null
+    if (forPreview && (exchange.urls.isEmpty() || typeExchange.urls.isEmpty())) return null
+    val methods = if (forPreview) {
+        exchange.methods.filter(String::isNotBlank).ifEmpty { typeExchange.methods.filter(String::isNotBlank) }
+    } else exchange.methods
+    return HttpExchangeRoute(
+        exchange.urls.firstOrNull().orEmpty(),
+        typeExchange.urls.firstOrNull().orEmpty(),
+        methods,
+        className.lowercaseFirstChar()
+    )
+}
+
+internal fun httpExchangeEndpoint(
+    uMethod: UMethod, anchor: PsiElement, route: HttpExchangeRoute, path: String
+): EndpointInfo {
+    val psiMethod = uMethod.javaPsi
+    val description = uMethod.comments.firstOrNull()?.getCommentText() ?: ""
+    val returnTypeFqn = SpringWebUtil.getTypeFqn(HandlerSignature.declaredReturnType(psiMethod), psiMethod.language)
+    return EndpointInfo(
+        SpringWebUtil.simplifyUrl(path),
+        route.methods,
+        anchor,
+        uMethod.name,
+        route.tag,
+        description,
+        returnTypeFqn,
+        SpringWebUtil.collectPathVariables(psiMethod),
+        SpringWebUtil.collectRequestParameters(psiMethod),
+        SpringWebUtil.getRequestBodyInfo(psiMethod),
+        SpringWebUtil.collectRequestHeaders(psiMethod)
+    )
 }
