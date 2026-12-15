@@ -286,7 +286,7 @@ Fill unknown optional fields with `_No response_`. For a Bug, replace the requir
 
 5. **Decide: existing vs new**
    - Treat an issue as existing when the core requested outcome is the same, even if the wording, labels, or form differ.
-   - If a match exists and the request only adds evidence, a probe, or progress to that outcome, go to step 7 with the comment path (outcome `commented`).
+   - If a match exists and the request only adds evidence, a probe, or progress to that outcome, go to step 7 on the comment path with the matched issue number and URL.
    - Else if a match exists, stop and return its number, title, URL, state, Type, labels, and a short match explanation.
    - If only related issues exist, keep them for `Additional context` and continue.
 
@@ -299,9 +299,10 @@ Fill unknown optional fields with `_No response_`. For a Bug, replace the requir
    - If the prepared Type is not in the enabled list from step 3, go to step 8 with outcome `blocked` and the prepared payload; a Question skips this check.
 
 7. **Create the issue or produce a dry payload**
-   - Execution: single; creation is a side effect and must happen once.
-   - If the user asked for a dry run, go to step 8 with outcome `dry-run`; do not run any create, edit, or read-back command.
-   - Comment path (from step 5): a dry run returns `dry-run` with the proposed comment; else append with `gh issue comment <n> --repo explyt/spring-plugin --body-file <tmpfile>`. The comment names the project generically, the Boot/IDE version, the tool call or probe, and observed vs expected. Any failed comment returns `blocked` with the comment payload; never retry an ambiguous failure. A successful comment returns outcome `commented`; never create an issue on this path.
+   - Execution: single; for a dry run, never create, edit, comment, or run post-write verification.
+   - Comment path (from step 5): first draft the comment. Name private projects generically; state observed vs expected, cite the source check or probe, and give Boot/IDE versions if relevant and known. Label source-only evidence as such.
+   - On the comment path, a dry run goes to step 8 as `dry-run` with the target issue and proposed comment. Otherwise append once with `gh issue comment <n> --repo explyt/spring-plugin --body-file <tmpfile>`; go to step 8 as `commented` on success or `blocked` with the target and proposed comment on failure. Never retry a failed comment or create an issue on this path.
+   - On the issue path, a dry run goes to step 8 as `dry-run` with the prepared issue payload.
    - Else create with `gh issue create --repo explyt/spring-plugin --title "..." --type <Type> --body-file <tmpfile>`. Omit `--type` only for a Question. Add `--label <comma-separated verified labels>` only when the prepared label set is non-empty; never pass a form label that was absent from the live catalog.
    - Do not retry `gh issue create`: an ambiguous failure may have created the issue already. Report the exact failure and the ready payload as `blocked`.
    - Verify the Type with `gh issue view <n> --repo explyt/spring-plugin --json issueType --jq '.issueType.name // "none"'`, where the expected value is the prepared Type or `none` for a Question.
@@ -360,6 +361,7 @@ Return exactly one of:
 - Proposed labels (issue path only):
 - Unavailable labels omitted (issue path only):
 - Proposed body (issue path only):
+- Target issue number and URL (comment path only):
 - Proposed comment (comment path only):
 - Related issues considered:
 
@@ -374,6 +376,7 @@ Return exactly one of:
 - Proposed labels (issue path only):
 - Unavailable labels omitted (issue path only):
 - Proposed body (issue path only):
+- Target issue number and URL (comment path only):
 - Proposed comment (comment path only):
 - Related issues considered:
 
@@ -391,6 +394,6 @@ Return exactly one of:
 - [ ] Body ends with `_Created automatically by github-issue-manager skill._`.
 - [ ] Claims from reviewer logs or agent reports were verified against `public/main` before filing; the issue states the verified root cause.
 - [ ] Bug body pins code at a named commit, names the test shape in Acceptance, marks regressions and code-reading hypotheses, and states the released-build reproduction status of a class-loader crash.
-- [ ] New evidence for an existing outcome went to the comment path (`commented`, or `dry-run`/`blocked` with the comment payload), never to a new issue.
+- [ ] Evidence for an existing outcome went to the comment path (`commented`, or `dry-run`/`blocked` with the target issue and proposed comment), never to a new issue; dry runs made no writes.
 - [ ] Final response follows one of the declared output formats.
 - [ ] At most one issue created for one user request.
