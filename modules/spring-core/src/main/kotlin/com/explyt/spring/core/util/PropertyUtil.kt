@@ -475,6 +475,9 @@ object PropertyUtil {
         return toCommonPropertyForm(propertyName).uppercase().replace(".", "_")
     }
 
+    fun toLegacySystemEnvironmentForm(propertyName: String): String =
+        propertyName.uppercase().replace('-', '_').replace('.', '_')
+
     /**
      * Converts a canonical configuration property name to its environment variable name
      * following Spring Boot relaxed binding rules:

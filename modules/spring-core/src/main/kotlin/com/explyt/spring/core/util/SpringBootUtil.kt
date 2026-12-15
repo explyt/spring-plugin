@@ -24,6 +24,7 @@ import com.intellij.util.text.VersionComparatorUtil
 private const val SPRING_BOOT_STARTER_SUFFIX = "-starter"
 private const val SPRING_BOOT_MAIN_STARTER = "spring-boot-starter"
 private const val SPRING_BOOT_KAFKA = "spring-kafka"
+private const val SPRING_BOOT_2_VERSION = "2.0"
 private const val SPRING_BOOT_3_VERSION = "3.0"
 private const val SPRING_BOOT_3_4_VERSION = "3.4"
 private const val SPRING_BOOT_4_VERSION = "4.0"
@@ -66,6 +67,13 @@ object SpringBootUtil {
     @RequiresReadLock
     fun getSpringCoreMajorVersion(module: Module): Int? =
         getSpringCoreVersion(module)?.substringBefore('.')?.toIntOrNull()
+
+    @RequiresReadLock
+    fun isAtLeastSpringBoot2(psiElement: PsiElement): Boolean {
+        val version = getSpringBootVersion(psiElement)
+        if (version.isEmpty()) return false
+        return VersionComparatorUtil.compare(version, SPRING_BOOT_2_VERSION) >= 0
+    }
 
     /**
      * Returns `true` when the detected Spring Boot version is 3.0 or later.
