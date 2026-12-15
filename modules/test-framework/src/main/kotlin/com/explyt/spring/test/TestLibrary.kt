@@ -13,9 +13,19 @@ import com.intellij.openapi.roots.ModifiableRootModel
 import com.intellij.openapi.roots.impl.libraries.LibraryEx
 import org.jetbrains.idea.maven.utils.library.RepositoryLibraryProperties
 
-data class TestLibrary(val mavenCoordinates: String, val includeTransitiveDependencies: Boolean = true) {
+/**
+ * @param withSources also attaches the `-sources.jar` of the artifact (and its transitive dependencies), so library
+ * classes navigate to real source PSI instead of compiled stubs. Off by default: it costs extra download and indexing.
+ */
+data class TestLibrary(
+    val mavenCoordinates: String,
+    val includeTransitiveDependencies: Boolean = true,
+    val withSources: Boolean = false,
+) {
     companion object {
         val springContext_6_0_7 = TestLibrary("org.springframework:spring-context:6.0.7")
+        val springContextWithSources_6_0_7 =
+            TestLibrary("org.springframework:spring-context:6.0.7", includeTransitiveDependencies = true, withSources = true)
         val springTx_6_0_7 = TestLibrary("org.springframework:spring-tx:6.0.7")
         val springTest_6_0_7 = TestLibrary("org.springframework:spring-test:6.0.7")
         val springWeb_6_0_7 = TestLibrary("org.springframework:spring-web:6.0.7", true)
@@ -113,13 +123,14 @@ fun addFromMaven(
     includeTransitiveDependencies: Boolean = true,
     dependencyScope: DependencyScope = DependencyScope.COMPILE,
     exported: Boolean = false,
+    withSources: Boolean = false,
 ) {
     val remoteRepositoryDescriptions = listOf(RemoteRepositoryDescription.MAVEN_CENTRAL)
     val libraryProperties = RepositoryLibraryProperties(mavenCoordinates, includeTransitiveDependencies)
     val roots = JarRepositoryManager.loadDependenciesModal(
         model.project,
         libraryProperties,
-        false,
+        withSources,
         false,
         null,
         remoteRepositoryDescriptions

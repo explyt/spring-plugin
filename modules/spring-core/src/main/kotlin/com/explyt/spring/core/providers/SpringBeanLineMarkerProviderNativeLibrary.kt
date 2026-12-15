@@ -5,16 +5,14 @@
 
 package com.explyt.spring.core.providers
 
+import com.explyt.plugin.PluginIds
 import com.explyt.spring.core.JavaEeClasses
 import com.explyt.spring.core.SpringCoreBundle
 import com.explyt.spring.core.SpringCoreClasses
 import com.explyt.spring.core.SpringIcons
 import com.explyt.spring.core.providers.SpringBeanLineMarkerProvider.Companion.isAutowiredFieldExpression
 import com.explyt.spring.core.providers.SpringBeanLineMarkerProvider.Companion.isAutowiredMethodExpression
-import com.explyt.spring.core.service.NativeSearchService
-import com.explyt.spring.core.service.PsiBean
-import com.explyt.spring.core.service.SpringSearchService
-import com.explyt.spring.core.service.SpringSearchUtils
+import com.explyt.spring.core.service.*
 import com.explyt.spring.core.statistic.StatisticActionId
 import com.explyt.spring.core.statistic.StatisticService
 import com.explyt.spring.core.util.InjectionConstructors
@@ -27,10 +25,13 @@ import com.explyt.util.ExplytKotlinUtil.mapToSet
 import com.explyt.util.ExplytPsiUtil.allSupers
 import com.explyt.util.ExplytPsiUtil.isAnnotatedBy
 import com.explyt.util.ExplytPsiUtil.isMetaAnnotatedBy
+import com.explyt.util.ModuleUtil
+import com.intellij.codeInsight.daemon.LineMarkerInfo
 import com.intellij.codeInsight.daemon.RelatedItemLineMarkerInfo
 import com.intellij.codeInsight.daemon.RelatedItemLineMarkerProvider
 import com.intellij.codeInsight.navigation.NavigationGutterIconBuilder
 import com.intellij.openapi.editor.markup.GutterIconRenderer
+import com.intellij.openapi.roots.ProjectFileIndex
 import com.intellij.openapi.util.NotNullLazyValue
 import com.intellij.psi.*
 import org.jetbrains.uast.*
@@ -38,18 +39,33 @@ import java.util.function.Supplier
 
 class SpringBeanLineMarkerProviderNativeLibrary : RelatedItemLineMarkerProvider() {
 
+    override fun collectSlowLineMarkers(
+        elements: MutableList<out PsiElement>,
+        result: MutableCollection<in LineMarkerInfo<*>>
+    ) {
+        if (PluginIds.SPRING_JB.isEnabledWithUltimate()) return
+        if (elements.firstOrNull()?.let(::isLibraryElement) != true) return
+        super.collectSlowLineMarkers(elements, result)
+    }
+
     override fun collectNavigationMarkers(
         element: PsiElement,
         result: MutableCollection<in RelatedItemLineMarkerInfo<*>>
     ) {
+        if (PluginIds.SPRING_JB.isEnabledWithUltimate() || !isLibraryElement(element)) return
         val uClass = getUParentForIdentifier(element) as? UClass ?: return
         val psiClass = uClass.javaPsi
         if (!isSpringBeanCandidateClass(psiClass)) return
         val isComponentCandidate = isComponentCandidate(psiClass)
         val project = element.project
-        val libraryBeans = NativeSearchService.getInstance(project).getAllProjectNodesLibraryBeans()
+        val nativeSearchService = NativeSearchService.getInstance(project)
+        val nativeBeans = nativeSearchService.getAllProjectNodesLibraryBeans()
+        val useNative = nativeBeans.isNotEmpty() || SpringSearchServiceFacade.isExternalProjectExist(project)
+        val staticModule = if (useNative) null else ModuleUtil.findModuleOrLibraryOwner(psiClass)
+        val springSearchService = SpringSearchService.getInstance(project)
+        val libraryBeans = staticModule?.let(springSearchService::searchLibraryBeans) ?: nativeBeans
         if (libraryBeans.isEmpty()) {
-            val beanSupplier = { SpringSearchService.getInstance(project).getAllActiveBeans().toList() }
+            val beanSupplier = { springSearchService.getAllActiveBeans().toList() }
             if (AbstractComponentLineMarker.isAbstractComponent(psiClass)) {
                 addAbstractComponent(uClass, result, beanSupplier.invoke())
             } else if (isComponentCandidate) {
@@ -69,15 +85,25 @@ class SpringBeanLineMarkerProviderNativeLibrary : RelatedItemLineMarkerProvider(
 
         if (contextBean == null && !isComponentCandidate) return
 
+        val injectionCandidates = Supplier {
+            if (staticModule == null) libraryBeans else (springSearchService.getAllActiveBeans() + libraryBeans).toList()
+        }
         if (contextBean == null && AbstractComponentLineMarker.isAbstractComponent(psiClass)) {
-            addAbstractComponent(uClass, result, libraryBeans + NativeSearchService.getInstance(project).getProjectBeans())
+            val implementationCandidates = if (useNative) libraryBeans + nativeSearchService.getProjectBeans()
+            else injectionCandidates.get()
+            addAbstractComponent(uClass, result, implementationCandidates)
         } else {
             addContextBean(uClass, contextBean == null, result, element) { libraryBeans }
         }
 
         if (psiClass.isMetaAnnotatedBy(SpringCoreClasses.CONFIGURATION_PROPERTIES)) return
-        processMethodsNative(uClass, result) { libraryBeans }
-        processFields(uClass, result) { libraryBeans }
+        processLibraryMethods(uClass, result, libraryBeans, injectionCandidates, useNative)
+        processFields(uClass, result, injectionCandidates)
+    }
+
+    private fun isLibraryElement(element: PsiElement): Boolean {
+        val file = element.containingFile?.originalFile?.virtualFile ?: return false
+        return ProjectFileIndex.getInstance(element.project).isInLibrary(file)
     }
 
     private fun isContextClass(bean: PsiBean, targetQualifiedName: String): Boolean {
@@ -109,20 +135,21 @@ class SpringBeanLineMarkerProviderNativeLibrary : RelatedItemLineMarkerProvider(
         }
     }
 
-    private fun processMethodsNative(
+    private fun processLibraryMethods(
         uClass: UClass,
         result: MutableCollection<in RelatedItemLineMarkerInfo<*>>,
-        beanSupplier: Supplier<List<PsiBean>>
+        libraryBeans: List<PsiBean>,
+        injectionCandidates: Supplier<List<PsiBean>>,
+        useNative: Boolean
     ) {
-        val libraryBeans = beanSupplier.get()
         val beanMethodNames = libraryBeans.asSequence()
             .filter { it.psiMember is PsiMethod && it.psiMember.containingClass?.qualifiedName == uClass.qualifiedName }
             .mapToSet { (it.psiMember as PsiMethod).name }
         for (method in uClass.methods) {
             val psiElement = method.uastAnchor?.sourcePsi ?: continue
             if (method.isConstructor || isAutowiredMethodExpression(method.javaPsi)) {
-                checkMethodParameters(method, result, beanSupplier)
-                if (beanMethodNames.isEmpty()) return
+                checkMethodParameters(method, result, injectionCandidates)
+                if (useNative && beanMethodNames.isEmpty()) return
                 continue
             }
 
@@ -139,7 +166,7 @@ class SpringBeanLineMarkerProviderNativeLibrary : RelatedItemLineMarkerProvider(
                     .setEmptyPopupText(SpringCoreBundle.message("explyt.spring.gutter.notfound.title.choose.autowired.candidate"))
                     .setTargetRenderer { SpringBeanLineMarkerProvider().getTargetRender() }
                 result.add(builder.createLineMarkerInfo(psiElement))
-                checkMethodParameters(method, result, beanSupplier)
+                checkMethodParameters(method, result, injectionCandidates)
             }
         }
     }

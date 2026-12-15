@@ -5,6 +5,7 @@
 ## [Unreleased]
 
 ### Spring Core
+- fix: Library bean navigation works without an imported native context and finds application-provided injection and implementation targets in the static model (#909).
 - fix: The `@Profile` inspection reports empty Kotlin string literals and highlights the offending token in malformed Kotlin profile expressions (#849)
 - fix: Editing a Java `static final` field with no name now invalidates the Spring model without throwing an exception (#890)
 - fix: Autowiring inspection and bean navigation resolve inherited `@Autowired` fields and setter parameters against the concrete bean subclasses, including generic type arguments and subclasses in consuming modules (#877)
