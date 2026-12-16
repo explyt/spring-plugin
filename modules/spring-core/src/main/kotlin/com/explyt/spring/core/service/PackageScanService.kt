@@ -10,7 +10,7 @@ import com.explyt.spring.core.SpringCoreClasses.COMPONENT
 import com.explyt.spring.core.SpringCoreClasses.COMPONENT_SCAN
 import com.explyt.spring.core.SpringCoreClasses.COMPONENT_SCANS
 import com.explyt.spring.core.SpringCoreClasses.CONFIGURATION_PROPERTIES_SCAN
-import com.explyt.spring.core.SpringCoreClasses.BOOT_AUTO_CONFIGURATION
+
 import com.explyt.spring.core.SpringCoreClasses.ENABLE_AUTO_CONFIGURATION
 import com.explyt.spring.core.SpringCoreClasses.ENABLE_CONFIGURATION_PROPERTIES
 import com.explyt.spring.core.SpringCoreClasses.IMPORT
@@ -131,7 +131,9 @@ class PackageScanService(private val project: Project) {
         val registrations = registrars.flatMapTo(mutableSetOf()) { getRegistrations(it) }
         val autoConfigurationImports = getAutoConfigurationImports(sources)
         val autoConfigurationRegistrations = autoConfigurationImports.flatMapTo(mutableSetOf()) { imported ->
-            rootClasses.map { Registration(imported, it) }
+            rootClasses.mapNotNull { root ->
+                imported.takeIf { isReachableFromRoot(it, root) }?.let { Registration(it, root) }
+            }
         }
         registrations += autoConfigurationRegistrations
         val propertiesScans = registrars.mapNotNull { propertiesScanOf(it) }
@@ -174,8 +176,16 @@ class PackageScanService(private val project: Project) {
             .filter { it.isNotEmpty() && !it.startsWith("#") }
             .mapNotNull { facade.findClass(it, sources) }
             .filter { ModuleUtilCore.findModuleForPsiElement(it) != null }
-            .filter { it.hasAnnotation(BOOT_AUTO_CONFIGURATION) }
             .toSet()
+    }
+
+    private fun isReachableFromRoot(imported: PsiClass, root: PsiClass): Boolean {
+        val importedModule = ModuleUtilCore.findModuleForPsiElement(imported) ?: return false
+        val rootModule = ModuleUtilCore.findModuleForPsiElement(root) ?: return false
+        if (importedModule == rootModule) return true
+        val dependencies = linkedSetOf<Module>()
+        ModuleUtilCore.getDependencies(rootModule, dependencies)
+        return importedModule in dependencies
     }
 
     private fun getComponentScanClasses(
