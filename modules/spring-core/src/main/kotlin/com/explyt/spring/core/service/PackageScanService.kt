@@ -33,9 +33,12 @@ import com.intellij.openapi.module.ModuleUtilCore
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.roots.ProjectFileIndex
 import com.intellij.openapi.util.registry.Registry
+import com.intellij.openapi.vfs.VfsUtilCore
+import com.intellij.psi.JavaPsiFacade
 import com.intellij.psi.PsiAnnotationMemberValue
 import com.intellij.psi.PsiClass
 import com.intellij.psi.PsiJavaFile
+import com.intellij.psi.search.FilenameIndex
 import com.intellij.psi.search.GlobalSearchScope
 import com.intellij.psi.search.GlobalSearchScopesCore
 import com.intellij.psi.search.searches.AnnotatedElementsSearch
@@ -125,6 +128,11 @@ class PackageScanService(private val project: Project) {
         val registrars =
             getRegistrarClasses(moduleRootDataList, importAnnotationClass, programConfigRootClasses, sources)
         val registrations = registrars.flatMapTo(mutableSetOf()) { getRegistrations(it) }
+        val autoConfigurationImports = getAutoConfigurationImports(sources)
+        val autoConfigurationRegistrations = autoConfigurationImports.flatMapTo(mutableSetOf()) { imported ->
+            rootClasses.map { Registration(imported, it) }
+        }
+        registrations += autoConfigurationRegistrations
         val propertiesScans = registrars.mapNotNull { propertiesScanOf(it) }
         val importClasses = registrations.mapTo(mutableSetOf()) { it.registered }
         val importModuleRootDataList = importClasses.mapNotNull { toModulePackages(it, true) }
@@ -154,6 +162,19 @@ class PackageScanService(private val project: Project) {
             .mapNotNull { (registered, registrar) -> registered.qualifiedName?.let { it to registrar.qualifiedName } }
             .groupBy({ it.first }, { it.second })
             .mapValues { (_, registrars) -> registrars.filterNotNullTo(mutableSetOf()) }
+
+
+    private fun getAutoConfigurationImports(sources: GlobalSearchScope): Set<PsiClass> {
+        val facade = JavaPsiFacade.getInstance(project)
+        return FilenameIndex.getVirtualFilesByName(project, SpringProperties.AUTOCONFIGURATION_IMPORTS, sources)
+            .asSequence()
+            .flatMap { VfsUtilCore.loadText(it).lineSequence() }
+            .map(String::trim)
+            .filter { it.isNotEmpty() && !it.startsWith("#") }
+            .mapNotNull { facade.findClass(it, sources) }
+            .filter { ModuleUtilCore.findModuleForPsiElement(it) != null }
+            .toSet()
+    }
 
     private fun getComponentScanClasses(
         annotationPsiClasses: ScanAnnotationHolder,
