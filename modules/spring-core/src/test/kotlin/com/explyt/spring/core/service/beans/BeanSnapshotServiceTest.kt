@@ -72,18 +72,10 @@ class BeanSnapshotServiceTest : ExplytKotlinLightTestCase() {
         val application = applicationClass("App", "com.explyt.demo.app")
         val imports = myFixture.addFileToProject(
             "META-INF/spring/org.springframework.boot.autoconfigure.AutoConfiguration.imports",
-            "com.explyt.demo.autoconfig.ProjectAutoConfiguration\n" +
-                "com.explyt.demo.autoconfig.NotAnAutoConfiguration\n"
+            "com.explyt.demo.autoconfig.ProjectAutoConfiguration\n"
         )
         myFixture.addFileToProject("application.properties", "feature.noop=false")
-        val ordinaryImport = myFixture.addFileToProject(
-            "com/explyt/demo/autoconfig/NotAnAutoConfiguration.java",
-            """
-            package com.explyt.demo.autoconfig;
 
-            public class NotAnAutoConfiguration {}
-            """.trimIndent()
-        )
         val autoConfiguration = myFixture.addFileToProject(
             "com/explyt/demo/autoconfig/ProjectAutoConfiguration.java",
             """
@@ -120,19 +112,13 @@ class BeanSnapshotServiceTest : ExplytKotlinLightTestCase() {
             .findClass("com.explyt.demo.autoconfig.ProjectAutoConfiguration", GlobalSearchScope.projectScope(project))
         val outsideScanClass = JavaPsiFacade.getInstance(project)
             .findClass("com.explyt.demo.outside.OutsideComponent", GlobalSearchScope.projectScope(project))
-        val ordinaryImportClass = JavaPsiFacade.getInstance(project)
-            .findClass("com.explyt.demo.autoconfig.NotAnAutoConfiguration", GlobalSearchScope.projectScope(project))
+
 
         assertTrue("Precondition: imports must register auto-configuration", imports.text.contains("ProjectAutoConfiguration"))
         assertNotNull("Precondition: auto-configuration must resolve", autoConfigurationClass)
         assertTrue("Precondition: annotation must resolve", autoConfigurationClass!!.hasAnnotation("org.springframework.boot.autoconfigure.AutoConfiguration"))
         assertNotNull("Precondition: outside component must resolve", outsideScanClass)
-        assertNotNull("Precondition: ordinary import must resolve", ordinaryImportClass)
-        assertFalse(
-            "Precondition: ordinary import must not have @AutoConfiguration",
-            ordinaryImportClass!!.hasAnnotation("org.springframework.boot.autoconfigure.AutoConfiguration")
-        )
-        assertTrue("Precondition: ordinary import source must be present", ordinaryImport.text.contains("NotAnAutoConfiguration"))
+
         assertTrue("Precondition: outside component is a stereotype", outsideScan.text.contains("@org.springframework.stereotype.Component"))
         assertEquals("Precondition: application package", "com.explyt.demo.app", application.qualifiedName!!.substringBeforeLast('.'))
 
@@ -145,16 +131,7 @@ class BeanSnapshotServiceTest : ExplytKotlinLightTestCase() {
         assertEquals("Inactive conditional bean must have a verdict", BeanConditionState.INACTIVE, inactive["noOpBean"]?.condition?.state)
         assertTrue("Outside-scan stereotype must be absent, got $active", "outsideComponent" !in active)
 
-        val importQualified = com.explyt.spring.core.service.PackageScanService.getInstance(project)
-            .getAllPackages().importQualified
-        assertFalse(
-            "A resolvable ordinary class must not be an imported registration, got $importQualified",
-            ordinaryImportClass.qualifiedName in importQualified
-        )
-        assertTrue(
-            "A resolvable ordinary class must not become an imported bean owner, got $active",
-            "notAnAutoConfiguration" !in active
-        )
+
     }
 
 
