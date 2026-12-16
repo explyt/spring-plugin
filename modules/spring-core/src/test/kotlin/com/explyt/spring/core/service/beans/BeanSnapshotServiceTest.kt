@@ -68,6 +68,67 @@ class BeanSnapshotServiceTest : ExplytKotlinLightTestCase() {
         assertEquals(BeanModelSource.NATIVE_SNAPSHOT, snapshot.selection.source)
     }
 
+    fun testStaticSnapshotIncludesProjectAutoConfigurationBeans() {
+        val application = applicationClass("App", "com.explyt.demo.app")
+        val imports = myFixture.addFileToProject(
+            "META-INF/spring/org.springframework.boot.autoconfigure.AutoConfiguration.imports",
+            "com.explyt.demo.autoconfig.ProjectAutoConfiguration\n"
+        )
+        myFixture.addFileToProject("application.properties", "feature.noop=false")
+        val autoConfiguration = myFixture.addFileToProject(
+            "com/explyt/demo/autoconfig/ProjectAutoConfiguration.java",
+            """
+            package com.explyt.demo.autoconfig;
+
+            import org.springframework.boot.autoconfigure.AutoConfiguration;
+            import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+            import org.springframework.context.annotation.Bean;
+
+            @AutoConfiguration
+            public class ProjectAutoConfiguration {
+                @Bean
+                public ActiveProjectBean activeProjectBean() { return new ActiveProjectBean(); }
+
+                @Bean
+                @ConditionalOnProperty(name = "feature.noop", havingValue = "true")
+                public NoOpBean noOpBean() { return new NoOpBean(); }
+            }
+
+            class ActiveProjectBean {}
+            class NoOpBean {}
+            """.trimIndent()
+        )
+        val outsideScan = myFixture.addFileToProject(
+            "com/explyt/demo/outside/OutsideComponent.java",
+            """
+            package com.explyt.demo.outside;
+
+            @org.springframework.stereotype.Component
+            public class OutsideComponent {}
+            """.trimIndent()
+        )
+        val autoConfigurationClass = JavaPsiFacade.getInstance(project)
+            .findClass("com.explyt.demo.autoconfig.ProjectAutoConfiguration", GlobalSearchScope.projectScope(project))
+        val outsideScanClass = JavaPsiFacade.getInstance(project)
+            .findClass("com.explyt.demo.outside.OutsideComponent", GlobalSearchScope.projectScope(project))
+
+        assertTrue("Precondition: imports must register auto-configuration", imports.text.contains("ProjectAutoConfiguration"))
+        assertNotNull("Precondition: auto-configuration must resolve", autoConfigurationClass)
+        assertTrue("Precondition: annotation must resolve", autoConfigurationClass!!.hasAnnotation("org.springframework.boot.autoconfigure.AutoConfiguration"))
+        assertNotNull("Precondition: outside component must resolve", outsideScanClass)
+        assertTrue("Precondition: outside component is a stereotype", outsideScan.text.contains("@org.springframework.stereotype.Component"))
+        assertEquals("Precondition: application package", "com.explyt.demo.app", application.qualifiedName!!.substringBeforeLast('.'))
+
+        ModificationTrackerManager.getInstance(project).invalidateAll()
+        val snapshot = staticSnapshot(application)
+        val active = snapshot.records.map { it.name }.toSet()
+        val inactive = snapshot.inactiveRecords.associateBy { it.name }
+
+        assertTrue("Active project @Bean must be present, got $active", "activeProjectBean" in active)
+        assertEquals("Inactive conditional bean must have a verdict", BeanConditionState.INACTIVE, inactive["noOpBean"]?.condition?.state)
+        assertTrue("Outside-scan stereotype must be absent, got $active", "outsideComponent" !in active)
+    }
+
     /**
      * A `@Bean` whose type belongs to the JDK still has a declaration in the project.
      *
