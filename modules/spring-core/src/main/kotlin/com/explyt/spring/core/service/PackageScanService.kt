@@ -10,6 +10,7 @@ import com.explyt.spring.core.SpringCoreClasses.COMPONENT
 import com.explyt.spring.core.SpringCoreClasses.COMPONENT_SCAN
 import com.explyt.spring.core.SpringCoreClasses.COMPONENT_SCANS
 import com.explyt.spring.core.SpringCoreClasses.CONFIGURATION_PROPERTIES_SCAN
+import com.explyt.spring.core.SpringCoreClasses.BOOT_AUTO_CONFIGURATION
 import com.explyt.spring.core.SpringCoreClasses.ENABLE_AUTO_CONFIGURATION
 import com.explyt.spring.core.SpringCoreClasses.ENABLE_CONFIGURATION_PROPERTIES
 import com.explyt.spring.core.SpringCoreClasses.IMPORT
@@ -173,6 +174,7 @@ class PackageScanService(private val project: Project) {
             .filter { it.isNotEmpty() && !it.startsWith("#") }
             .mapNotNull { facade.findClass(it, sources) }
             .filter { ModuleUtilCore.findModuleForPsiElement(it) != null }
+            .filter { it.hasAnnotation(BOOT_AUTO_CONFIGURATION) }
             .toSet()
     }
 
