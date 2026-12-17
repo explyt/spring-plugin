@@ -11,6 +11,7 @@ import com.explyt.spring.core.externalsystem.model.SpringBeanType
 import com.explyt.spring.core.externalsystem.setting.NativeProjectSettings
 import com.explyt.spring.core.externalsystem.setting.NativeSettings
 import com.explyt.spring.core.externalsystem.utils.Constants.SYSTEM_ID
+import com.explyt.spring.core.service.PackageScanService
 import com.explyt.spring.core.service.SpringSearchServiceFacade
 import com.explyt.spring.core.tracker.ModificationTrackerManager
 import com.explyt.spring.test.ExplytKotlinLightTestCase
@@ -22,7 +23,10 @@ import com.intellij.openapi.externalSystem.model.internal.InternalExternalProjec
 import com.intellij.openapi.externalSystem.model.project.ProjectData
 import com.intellij.openapi.externalSystem.service.project.manage.ExternalProjectsDataStorage
 import com.intellij.openapi.externalSystem.util.ExternalSystemApiUtil
+import com.intellij.openapi.fileEditor.FileDocumentManager
+import com.intellij.openapi.command.WriteCommandAction
 import com.intellij.psi.JavaPsiFacade
+import com.intellij.psi.PsiDocumentManager
 import com.intellij.psi.PsiClass
 import com.intellij.psi.PsiMethod
 import com.intellij.psi.search.GlobalSearchScope
@@ -67,6 +71,177 @@ class BeanSnapshotServiceTest : ExplytKotlinLightTestCase() {
         assertEquals(true, snapshot.records.single().primary)
         assertEquals(BeanModelSource.NATIVE_SNAPSHOT, snapshot.selection.source)
     }
+
+    fun testStaticSnapshotRefreshesWhenImportsResourceChangesWithoutGlobalInvalidation() {
+        val application = applicationClass("App", "com.explyt.demo.app")
+        myFixture.addFileToProject(
+            "com/explyt/demo/autoconfig/FirstAutoConfiguration.java",
+            """
+            package com.explyt.demo.autoconfig;
+
+            import org.springframework.boot.autoconfigure.AutoConfiguration;
+            import org.springframework.context.annotation.Bean;
+
+            @AutoConfiguration
+            public class FirstAutoConfiguration {
+                @Bean
+                public FirstImportedBean firstImportedBean() { return new FirstImportedBean(); }
+            }
+
+            class FirstImportedBean {}
+            """.trimIndent()
+        )
+        myFixture.addFileToProject(
+            "com/explyt/demo/autoconfig/SecondAutoConfiguration.java",
+            """
+            package com.explyt.demo.autoconfig;
+
+            import org.springframework.boot.autoconfigure.AutoConfiguration;
+            import org.springframework.context.annotation.Bean;
+
+            @AutoConfiguration
+            public class SecondAutoConfiguration {
+                @Bean
+                public SecondImportedBean secondImportedBean() { return new SecondImportedBean(); }
+            }
+
+            class SecondImportedBean {}
+            """.trimIndent()
+        )
+        val imports = myFixture.addFileToProject(
+            "META-INF/spring/org.springframework.boot.autoconfigure.AutoConfiguration.imports",
+            "com.explyt.demo.autoconfig.FirstAutoConfiguration\n"
+        )
+        val firstClass = JavaPsiFacade.getInstance(project)
+            .findClass("com.explyt.demo.autoconfig.FirstAutoConfiguration", GlobalSearchScope.projectScope(project))
+        val secondClass = JavaPsiFacade.getInstance(project)
+            .findClass("com.explyt.demo.autoconfig.SecondAutoConfiguration", GlobalSearchScope.projectScope(project))
+        assertNotNull("Precondition: first import class must resolve", firstClass)
+        assertNotNull("Precondition: second import class must resolve", secondClass)
+        assertTrue("Precondition: imports resource must contain first class", imports.text.contains("FirstAutoConfiguration"))
+
+        val packageScanService = PackageScanService.getInstance(project)
+        val before = packageScanService.getAllPackages()
+        assertTrue("Precondition: first import must be registered", "com.explyt.demo.autoconfig.FirstAutoConfiguration" in before.importQualified)
+        assertFalse("Precondition: second import must not be registered", "com.explyt.demo.autoconfig.SecondAutoConfiguration" in before.importQualified)
+        assertTrue("Precondition: first bean must be in the initial static model", staticSnapshot(application).records.any { it.name == "firstImportedBean" })
+
+        val document = FileDocumentManager.getInstance().getDocument(imports.virtualFile)
+        assertNotNull("Precondition: imports resource must have a document", document)
+        WriteCommandAction.runWriteCommandAction(project) {
+            document!!.setText("com.explyt.demo.autoconfig.SecondAutoConfiguration\n")
+            PsiDocumentManager.getInstance(project).commitDocument(document)
+            FileDocumentManager.getInstance().saveDocument(document)
+        }
+
+        assertEquals("com.explyt.demo.autoconfig.SecondAutoConfiguration\n", imports.text)
+        val after = packageScanService.getAllPackages()
+        assertTrue("Added import must be visible without invalidateAll()", "com.explyt.demo.autoconfig.SecondAutoConfiguration" in after.importQualified)
+        assertFalse("Removed import must disappear without invalidateAll()", "com.explyt.demo.autoconfig.FirstAutoConfiguration" in after.importQualified)
+        val afterRecords = staticSnapshot(application).records.map { it.name }
+        assertTrue("Added import must update the static model: $afterRecords", "secondImportedBean" in afterRecords)
+        assertFalse("Removed import must update the static model: $afterRecords", "firstImportedBean" in afterRecords)
+    }
+
+    fun testStaticSnapshotParsesBootCompatibleTrailingImportsComments() {
+        val application = applicationClass("App", "com.explyt.demo.app")
+        myFixture.addFileToProject(
+            "com/explyt/demo/autoconfig/CommentedAutoConfiguration.java",
+            """
+            package com.explyt.demo.autoconfig;
+
+            import org.springframework.boot.autoconfigure.AutoConfiguration;
+            import org.springframework.context.annotation.Bean;
+
+            @AutoConfiguration
+            public class CommentedAutoConfiguration {
+                @Bean
+                public CommentedImportedBean commentedImportedBean() { return new CommentedImportedBean(); }
+            }
+
+            class CommentedImportedBean {}
+            """.trimIndent()
+        )
+        val imports = myFixture.addFileToProject(
+            "META-INF/spring/org.springframework.boot.autoconfigure.AutoConfiguration.imports",
+            "com.explyt.demo.autoconfig.CommentedAutoConfiguration # Boot comment\n"
+        )
+        val configuration = JavaPsiFacade.getInstance(project)
+            .findClass("com.explyt.demo.autoconfig.CommentedAutoConfiguration", GlobalSearchScope.projectScope(project))
+        assertNotNull("Precondition: commented import class must resolve", configuration)
+        assertTrue("Precondition: imports resource must preserve trailing comment", imports.text.contains(" # Boot comment"))
+
+        val imported = PackageScanService.getInstance(project).getAllPackages().importQualified
+        assertTrue("Boot-compatible trailing comment must not hide the import: $imported", "com.explyt.demo.autoconfig.CommentedAutoConfiguration" in imported)
+        assertTrue("Commented import must contribute to the static model", staticSnapshot(application).records.any { it.name == "commentedImportedBean" })
+    }
+
+    fun testStaticSnapshotIncludesProjectAutoConfigurationBeans() {
+        val application = applicationClass("App", "com.explyt.demo.app")
+        val imports = myFixture.addFileToProject(
+            "META-INF/spring/org.springframework.boot.autoconfigure.AutoConfiguration.imports",
+            "com.explyt.demo.autoconfig.ProjectAutoConfiguration\n"
+        )
+        myFixture.addFileToProject("application.properties", "feature.noop=false")
+
+        val autoConfiguration = myFixture.addFileToProject(
+            "com/explyt/demo/autoconfig/ProjectAutoConfiguration.java",
+            """
+            package com.explyt.demo.autoconfig;
+
+            import org.springframework.boot.autoconfigure.AutoConfiguration;
+            import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+            import org.springframework.context.annotation.Bean;
+
+            @AutoConfiguration
+            public class ProjectAutoConfiguration {
+                @Bean
+                public ActiveProjectBean activeProjectBean() { return new ActiveProjectBean(); }
+
+                @Bean
+                @ConditionalOnProperty(name = "feature.noop", havingValue = "true")
+                public NoOpBean noOpBean() { return new NoOpBean(); }
+            }
+
+            class ActiveProjectBean {}
+            class NoOpBean {}
+            """.trimIndent()
+        )
+        val outsideScan = myFixture.addFileToProject(
+            "com/explyt/demo/outside/OutsideComponent.java",
+            """
+            package com.explyt.demo.outside;
+
+            @org.springframework.stereotype.Component
+            public class OutsideComponent {}
+            """.trimIndent()
+        )
+        val autoConfigurationClass = JavaPsiFacade.getInstance(project)
+            .findClass("com.explyt.demo.autoconfig.ProjectAutoConfiguration", GlobalSearchScope.projectScope(project))
+        val outsideScanClass = JavaPsiFacade.getInstance(project)
+            .findClass("com.explyt.demo.outside.OutsideComponent", GlobalSearchScope.projectScope(project))
+
+
+        assertTrue("Precondition: imports must register auto-configuration", imports.text.contains("ProjectAutoConfiguration"))
+        assertNotNull("Precondition: auto-configuration must resolve", autoConfigurationClass)
+        assertTrue("Precondition: annotation must resolve", autoConfigurationClass!!.hasAnnotation("org.springframework.boot.autoconfigure.AutoConfiguration"))
+        assertNotNull("Precondition: outside component must resolve", outsideScanClass)
+
+        assertTrue("Precondition: outside component is a stereotype", outsideScan.text.contains("@org.springframework.stereotype.Component"))
+        assertEquals("Precondition: application package", "com.explyt.demo.app", application.qualifiedName!!.substringBeforeLast('.'))
+
+        ModificationTrackerManager.getInstance(project).invalidateAll()
+        val snapshot = staticSnapshot(application)
+        val active = snapshot.records.map { it.name }.toSet()
+        val inactive = snapshot.inactiveRecords.associateBy { it.name }
+
+        assertTrue("Active project @Bean must be present, got $active", "activeProjectBean" in active)
+        assertEquals("Inactive conditional bean must have a verdict", BeanConditionState.INACTIVE, inactive["noOpBean"]?.condition?.state)
+        assertTrue("Outside-scan stereotype must be absent, got $active", "outsideComponent" !in active)
+
+
+    }
+
 
     /**
      * A `@Bean` whose type belongs to the JDK still has a declaration in the project.

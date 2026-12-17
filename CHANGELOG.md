@@ -5,6 +5,7 @@
 ## [Unreleased]
 
 ### Spring Core
+- fix: Project auto-configuration beans are included in the static model while ordinary imports remain excluded (#884).
 - fix: The resource inspection skips classpath wildcard patterns instead of throwing on Windows or offering to create a file with a wildcard in its name (#917).
 - fix: Library bean navigation works without an imported native context and finds application-provided injection and implementation targets in the static model (#909).
 - fix: The `@Profile` inspection reports empty Kotlin string literals and highlights the offending token in malformed Kotlin profile expressions (#849)
