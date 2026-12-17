@@ -35,6 +35,7 @@ import com.intellij.openapi.project.Project
 import com.intellij.openapi.roots.ProjectFileIndex
 import com.intellij.openapi.util.registry.Registry
 import com.intellij.openapi.vfs.VfsUtilCore
+import com.intellij.openapi.vfs.VirtualFileManager
 import com.intellij.psi.JavaPsiFacade
 import com.intellij.psi.PsiAnnotationMemberValue
 import com.intellij.psi.PsiClass
@@ -56,7 +57,8 @@ class PackageScanService(private val project: Project) {
         return CachedValuesManager.getManager(project).getCachedValue(project) {
             CachedValueProvider.Result(
                 getAllPackagesInner(GlobalSearchScopesCore.projectProductionScope(project)),
-                ModificationTrackerManager.getInstance(project).getUastAnnotationAndLibraryTracker()
+                ModificationTrackerManager.getInstance(project).getUastAnnotationAndLibraryTracker(),
+                VirtualFileManager.getInstance()
             )
         }
     }
@@ -92,7 +94,8 @@ class PackageScanService(private val project: Project) {
         return CachedValuesManager.getManager(project).getCachedValue(project) {
             CachedValueProvider.Result(
                 getAllPackagesInner(GlobalSearchScope.projectScope(project)),
-                ModificationTrackerManager.getInstance(project).getUastAnnotationAndLibraryTracker()
+                ModificationTrackerManager.getInstance(project).getUastAnnotationAndLibraryTracker(),
+                VirtualFileManager.getInstance()
             )
         }
     }
@@ -172,8 +175,8 @@ class PackageScanService(private val project: Project) {
         return FilenameIndex.getVirtualFilesByName(project, SpringProperties.AUTOCONFIGURATION_IMPORTS, sources)
             .asSequence()
             .flatMap { VfsUtilCore.loadText(it).lineSequence() }
-            .map(String::trim)
-            .filter { it.isNotEmpty() && !it.startsWith("#") }
+            .map { it.substringBefore('#').trim() }
+            .filter(String::isNotEmpty)
             .mapNotNull { facade.findClass(it, sources) }
             .filter { ModuleUtilCore.findModuleForPsiElement(it) != null }
             .toSet()
