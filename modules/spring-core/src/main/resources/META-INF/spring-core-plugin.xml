@@ -127,6 +127,8 @@
                                   implementation="com.explyt.spring.core.properties.contributors.SpringConfigurationPropertiesReferenceContributor"/>
         <psi.referenceContributor language="Properties"
                                   implementation="com.explyt.spring.core.autoconfigure.reference.AutoConfigureReferenceContributor"/>
+        <psi.referenceContributor language="Properties"
+                                  implementation="com.explyt.spring.core.autoconfigure.reference.AutoConfigurationImportsReferenceContributor"/>
         <psi.referenceContributor language="yaml"
                                   order="after yamlProfile"
                                   implementation="com.explyt.spring.core.properties.contributors.SpringYamlConfigurationPropertiesReferenceContributor"/>
