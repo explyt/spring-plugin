@@ -14,6 +14,7 @@ import com.intellij.psi.search.GlobalSearchScope
 import junit.framework.TestCase.assertEquals
 import junit.framework.TestCase.assertNotNull
 import junit.framework.TestCase.assertNull
+import junit.framework.TestCase.assertTrue
 
 class AutoConfigurationImportsReferenceTest : ExplytJavaLightTestCase() {
 
@@ -33,6 +34,19 @@ class AutoConfigurationImportsReferenceTest : ExplytJavaLightTestCase() {
         val resolvedReference = (reference as? PsiMultiReference)?.references?.first { it.resolve() != null } ?: reference
         assertEquals(qualifiedName, resolvedReference?.rangeInElement?.let { importsFile.text.substring(it.startOffset, it.endOffset) })
         assertEquals(qualifiedName, (resolvedReference?.resolve() as? PsiClass)?.qualifiedName)
+    }
+
+
+    fun testExactImportsFilenameOutsideMetaInfSpringHasNoReference() {
+        val qualifiedName = "com.explyt.demo.ProjectAutoConfiguration"
+        myFixture.addClass("package com.explyt.demo; public class ProjectAutoConfiguration {}")
+
+        val importsFile = myFixture.addFileToProject(
+            "META-INF/other/${SpringProperties.AUTOCONFIGURATION_IMPORTS}",
+            qualifiedName
+        )
+
+        assertNull(importsFile.findReferenceAt(importsFile.text.indexOf(qualifiedName)))
     }
 
     fun testTrailingCommentIsOutsideReferenceRange() {
