@@ -7,7 +7,6 @@ package com.explyt.spring.core.autoconfigure.reference
 
 import com.explyt.spring.core.SpringProperties
 import com.explyt.spring.core.autoconfigure.language.AutoConfigurationImportsFileType
-import com.intellij.lang.properties.psi.impl.PropertyKeyImpl
 import com.intellij.openapi.util.TextRange
 import com.intellij.patterns.PlatformPatterns
 import com.intellij.psi.JavaPsiFacade
