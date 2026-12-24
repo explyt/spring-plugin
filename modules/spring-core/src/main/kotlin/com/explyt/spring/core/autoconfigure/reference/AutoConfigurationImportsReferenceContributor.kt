@@ -5,6 +5,7 @@
 
 package com.explyt.spring.core.autoconfigure.reference
 
+import com.explyt.spring.core.SpringProperties
 import com.explyt.spring.core.autoconfigure.language.AutoConfigurationImportsFileType
 import com.intellij.lang.properties.psi.impl.PropertyKeyImpl
 import com.intellij.openapi.util.TextRange
@@ -22,8 +23,8 @@ import com.intellij.util.ProcessingContext
 class AutoConfigurationImportsReferenceContributor : PsiReferenceContributor() {
     override fun registerReferenceProviders(registrar: PsiReferenceRegistrar) {
         registrar.registerReferenceProvider(
-            PlatformPatterns.psiElement(PropertyKeyImpl::class.java)
-                .inVirtualFile(PlatformPatterns.virtualFile().ofType(AutoConfigurationImportsFileType)),
+            PlatformPatterns.psiElement()
+                .inVirtualFile(PlatformPatterns.virtualFile().withName(SpringProperties.AUTOCONFIGURATION_IMPORTS)),
             AutoConfigurationImportsReferenceProvider
         )
     }
@@ -31,6 +32,13 @@ class AutoConfigurationImportsReferenceContributor : PsiReferenceContributor() {
 
 private object AutoConfigurationImportsReferenceProvider : PsiReferenceProvider() {
     override fun getReferencesByElement(element: PsiElement, context: ProcessingContext): Array<PsiReference> {
+        val file = element.containingFile.virtualFile
+        if (file == null ||
+            (!AutoConfigurationImportsFileType.isMyFileType(file) &&
+                (file.parent?.name != SpringProperties.SPRING ||
+                    file.parent?.parent?.name != SpringProperties.META_INF))
+        ) return PsiReference.EMPTY_ARRAY
+
         val text = element.text
         val start = text.indexOfFirst { !it.isWhitespace() }
         if (start < 0 || text[start] == '#') return PsiReference.EMPTY_ARRAY
