@@ -5,6 +5,7 @@
 ## [Unreleased]
 
 ### Spring Core
+- feat: Class names in AutoConfiguration.imports files are navigable.
 - fix: The resource inspection skips classpath wildcard patterns instead of throwing on Windows or offering to create a file with a wildcard in its name (#917).
 - fix: Library bean navigation works without an imported native context and finds application-provided injection and implementation targets in the static model (#909).
 - fix: The `@Profile` inspection reports empty Kotlin string literals and highlights the offending token in malformed Kotlin profile expressions (#849)
