@@ -36,6 +36,28 @@ class AutoConfigurationImportsReferenceTest : ExplytJavaLightTestCase() {
         assertEquals(qualifiedName, (resolvedReference?.resolve() as? PsiClass)?.qualifiedName)
     }
 
+    fun testClassNameLineHasOneFullRangeReferenceToItsClass() {
+        val qualifiedName = "com.explyt.demo.ProjectAutoConfiguration"
+        val targetClass = myFixture.addClass("package com.explyt.demo; public class ProjectAutoConfiguration {}")
+        val importsFile = myFixture.addFileToProject(
+            "META-INF/spring/${SpringProperties.AUTOCONFIGURATION_IMPORTS}",
+            qualifiedName
+        )
+
+        val referenceAtClassName = importsFile.findReferenceAt(importsFile.text.indexOf(qualifiedName))
+        val references = when (referenceAtClassName) {
+            is PsiMultiReference -> referenceAtClassName.references.toList()
+            null -> emptyList()
+            else -> listOf(referenceAtClassName)
+        }
+
+        val actualReferences = references.map {
+            it.rangeInElement.substring(importsFile.text) to (it.resolve() as? PsiClass)?.qualifiedName
+        }
+        assertEquals(listOf(qualifiedName to qualifiedName), actualReferences)
+        assertEquals(targetClass, references.singleOrNull()?.resolve())
+    }
+
 
     fun testExactImportsFilenameOutsideMetaInfSpringHasNoReference() {
         val qualifiedName = "com.explyt.demo.ProjectAutoConfiguration"
