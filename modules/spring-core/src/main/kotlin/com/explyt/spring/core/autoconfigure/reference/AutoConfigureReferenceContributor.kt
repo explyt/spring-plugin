@@ -7,7 +7,7 @@ package com.explyt.spring.core.autoconfigure.reference
 
 import com.explyt.plugin.PluginIds
 import com.explyt.spring.core.SpringProperties.PROPERTY_VALUE_DELIMITERS
-import com.explyt.spring.core.autoconfigure.language.AutoConfigurationImportsFileType
+
 import com.explyt.spring.core.autoconfigure.language.FactoriesFileType
 import com.explyt.spring.core.providers.JavaSoftAllowDollarClassReferenceProvider
 import com.intellij.lang.properties.psi.impl.PropertyKeyImpl
@@ -22,16 +22,8 @@ class AutoConfigureReferenceContributor : PsiReferenceContributor() {
 
     override fun registerReferenceProviders(registrar: PsiReferenceRegistrar) {
         val filePattern = PlatformPatterns.virtualFile().ofType(FactoriesFileType)
-        val autoConfigureImportsFilePattern = PlatformPatterns.virtualFile().ofType(AutoConfigurationImportsFileType)
-
         registrar.registerReferenceProvider(
             PlatformPatterns.psiElement(PropertyKeyImpl::class.java).inVirtualFile(filePattern),
-            FactoriesPsiReferenceKeyProvider(),
-            PsiReferenceRegistrar.DEFAULT_PRIORITY
-        )
-
-        registrar.registerReferenceProvider(
-            PlatformPatterns.psiElement(PropertyKeyImpl::class.java).inVirtualFile(autoConfigureImportsFilePattern),
             FactoriesPsiReferenceKeyProvider(),
             PsiReferenceRegistrar.DEFAULT_PRIORITY
         )
