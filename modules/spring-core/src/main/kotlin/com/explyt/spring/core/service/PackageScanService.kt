@@ -10,6 +10,7 @@ import com.explyt.spring.core.SpringCoreClasses.COMPONENT
 import com.explyt.spring.core.SpringCoreClasses.COMPONENT_SCAN
 import com.explyt.spring.core.SpringCoreClasses.COMPONENT_SCANS
 import com.explyt.spring.core.SpringCoreClasses.CONFIGURATION_PROPERTIES_SCAN
+
 import com.explyt.spring.core.SpringCoreClasses.ENABLE_AUTO_CONFIGURATION
 import com.explyt.spring.core.SpringCoreClasses.ENABLE_CONFIGURATION_PROPERTIES
 import com.explyt.spring.core.SpringCoreClasses.IMPORT
@@ -33,9 +34,13 @@ import com.intellij.openapi.module.ModuleUtilCore
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.roots.ProjectFileIndex
 import com.intellij.openapi.util.registry.Registry
+import com.intellij.openapi.vfs.VfsUtilCore
+import com.intellij.openapi.vfs.VirtualFileManager
+import com.intellij.psi.JavaPsiFacade
 import com.intellij.psi.PsiAnnotationMemberValue
 import com.intellij.psi.PsiClass
 import com.intellij.psi.PsiJavaFile
+import com.intellij.psi.search.FilenameIndex
 import com.intellij.psi.search.GlobalSearchScope
 import com.intellij.psi.search.GlobalSearchScopesCore
 import com.intellij.psi.search.searches.AnnotatedElementsSearch
@@ -52,7 +57,8 @@ class PackageScanService(private val project: Project) {
         return CachedValuesManager.getManager(project).getCachedValue(project) {
             CachedValueProvider.Result(
                 getAllPackagesInner(GlobalSearchScopesCore.projectProductionScope(project)),
-                ModificationTrackerManager.getInstance(project).getUastAnnotationAndLibraryTracker()
+                ModificationTrackerManager.getInstance(project).getUastAnnotationAndLibraryTracker(),
+                VirtualFileManager.getInstance()
             )
         }
     }
@@ -88,7 +94,8 @@ class PackageScanService(private val project: Project) {
         return CachedValuesManager.getManager(project).getCachedValue(project) {
             CachedValueProvider.Result(
                 getAllPackagesInner(GlobalSearchScope.projectScope(project)),
-                ModificationTrackerManager.getInstance(project).getUastAnnotationAndLibraryTracker()
+                ModificationTrackerManager.getInstance(project).getUastAnnotationAndLibraryTracker(),
+                VirtualFileManager.getInstance()
             )
         }
     }
@@ -125,6 +132,13 @@ class PackageScanService(private val project: Project) {
         val registrars =
             getRegistrarClasses(moduleRootDataList, importAnnotationClass, programConfigRootClasses, sources)
         val registrations = registrars.flatMapTo(mutableSetOf()) { getRegistrations(it) }
+        val autoConfigurationImports = getAutoConfigurationImports(sources)
+        val autoConfigurationRegistrations = autoConfigurationImports.flatMapTo(mutableSetOf()) { imported ->
+            rootClasses.mapNotNull { root ->
+                imported.takeIf { isReachableFromRoot(it, root) }?.let { Registration(it, root) }
+            }
+        }
+        registrations += autoConfigurationRegistrations
         val propertiesScans = registrars.mapNotNull { propertiesScanOf(it) }
         val importClasses = registrations.mapTo(mutableSetOf()) { it.registered }
         val importModuleRootDataList = importClasses.mapNotNull { toModulePackages(it, true) }
@@ -154,6 +168,28 @@ class PackageScanService(private val project: Project) {
             .mapNotNull { (registered, registrar) -> registered.qualifiedName?.let { it to registrar.qualifiedName } }
             .groupBy({ it.first }, { it.second })
             .mapValues { (_, registrars) -> registrars.filterNotNullTo(mutableSetOf()) }
+
+
+    private fun getAutoConfigurationImports(sources: GlobalSearchScope): Set<PsiClass> {
+        val facade = JavaPsiFacade.getInstance(project)
+        return FilenameIndex.getVirtualFilesByName(project, SpringProperties.AUTOCONFIGURATION_IMPORTS, sources)
+            .asSequence()
+            .flatMap { VfsUtilCore.loadText(it).lineSequence() }
+            .map { it.substringBefore('#').trim() }
+            .filter(String::isNotEmpty)
+            .mapNotNull { facade.findClass(it, sources) }
+            .filter { ModuleUtilCore.findModuleForPsiElement(it) != null }
+            .toSet()
+    }
+
+    private fun isReachableFromRoot(imported: PsiClass, root: PsiClass): Boolean {
+        val importedModule = ModuleUtilCore.findModuleForPsiElement(imported) ?: return false
+        val rootModule = ModuleUtilCore.findModuleForPsiElement(root) ?: return false
+        if (importedModule == rootModule) return true
+        val dependencies = linkedSetOf<Module>()
+        ModuleUtilCore.getDependencies(rootModule, dependencies)
+        return importedModule in dependencies
+    }
 
     private fun getComponentScanClasses(
         annotationPsiClasses: ScanAnnotationHolder,
