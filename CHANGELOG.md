@@ -30,6 +30,7 @@
 - fix: An anonymous implementation of a Spring Data repository no longer breaks repository bean discovery in its module, and implementation classes are no longer listed as repository beans (#834)
 
 ### Spring Web
+- feat: Endpoints hides details by default. Use Show details, double-click an endpoint, or press Enter. The plugin remembers your choice per project (#896).
 - fix: Run in Swagger uses the current Spring method or controller mapping when invoked, rather than the mapping captured when the gutter appeared.
 - feat: OpenAPI JSON and YAML use the same document model, with multiline descriptions and richer schemas for nested, inherited, and recursive types.
 - feat: Run in Swagger supports HTTP Exchange and uses current mappings for JAX-RS and Retrofit previews. Existing endpoint navigation is unchanged.

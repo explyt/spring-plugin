@@ -49,8 +49,7 @@ class EndpointDetailsPanel(private val project: Project, parentDisposable: Dispo
         EndpointDetailsReader.callChainOf(it, project)
     }
 
-    internal var shownRow: EndpointElementViewData? = null
-        private set
+    private var shownRow: EndpointElementViewData? = null
 
     private var reportedEndpoint: EndpointRowKey? = null
 
