@@ -231,10 +231,12 @@ class EndpointDetailsPanelTest : ExplytJavaLightTestCase() {
         val bounds = checkNotNull(tree.getPathBounds(path))
         val x = bounds.x + bounds.width / 2
         val y = bounds.y + bounds.height / 2
-        assertEquals(path, tree.getPathForLocation(x, y))
-        val now = System.currentTimeMillis()
-        for (id in listOf(MouseEvent.MOUSE_PRESSED, MouseEvent.MOUSE_RELEASED, MouseEvent.MOUSE_CLICKED)) {
-            tree.dispatchEvent(MouseEvent(tree, id, now, 0, x, y, count, false, MouseEvent.BUTTON1))
+        var whenMillis = System.currentTimeMillis()
+        for (clickCount in 1..count) {
+            assertEquals(path, tree.getPathForLocation(x, y))
+            for (id in listOf(MouseEvent.MOUSE_PRESSED, MouseEvent.MOUSE_RELEASED, MouseEvent.MOUSE_CLICKED)) {
+                tree.dispatchEvent(MouseEvent(tree, id, whenMillis++, 0, x, y, clickCount, false, MouseEvent.BUTTON1))
+            }
         }
     }
 
