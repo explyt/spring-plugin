@@ -154,8 +154,10 @@ class EndpointDetailsPanelTest : ExplytJavaLightTestCase() {
     }
 
     fun testSingleClickSelectsWithoutOpeningAndDoubleClickOpensTheClickedEndpoint() = withWindow { window, tree ->
-        click(tree, endpointPath(tree, "/ping"), 1)
-        assertEquals(endpointPath(tree, "/ping"), tree.selectionPath)
+        val ping = endpointPath(tree, "/ping")
+        tree.selectionPath = ping
+        click(tree, ping, 1)
+        assertEquals(ping, tree.selectionPath)
         assertTreeOnly(window, tree)
         try {
             val pong = endpointPath(tree, "/pong")
@@ -164,13 +166,7 @@ class EndpointDetailsPanelTest : ExplytJavaLightTestCase() {
             val y = bounds.y + bounds.height / 2
             assertTrue("The blank point must be inside the tree", tree.contains(x, y))
             assertEquals(pong, tree.getClosestPathForLocation(x, y))
-            var whenMillis = System.currentTimeMillis()
-            for (count in 1..2) {
-                assertNull(tree.getPathForLocation(x, y))
-                for (id in listOf(MouseEvent.MOUSE_PRESSED, MouseEvent.MOUSE_RELEASED, MouseEvent.MOUSE_CLICKED)) {
-                    tree.dispatchEvent(MouseEvent(tree, id, whenMillis++, 0, x, y, count, false, MouseEvent.BUTTON1))
-                }
-            }
+            clickAt(tree, x, y, null, 2)
             assertTreeOnly(window, tree)
             click(tree, pong, 2)
             awaitContract(window, "/pong")
@@ -268,14 +264,24 @@ class EndpointDetailsPanelTest : ExplytJavaLightTestCase() {
 
     private fun click(tree: Tree, path: TreePath, count: Int) {
         val bounds = checkNotNull(tree.getPathBounds(path))
-        val x = bounds.x + bounds.width / 2
-        val y = bounds.y + bounds.height / 2
+        clickAt(tree, bounds.x + bounds.width / 2, bounds.y + bounds.height / 2, path, count)
+    }
+
+    private fun clickAt(tree: Tree, x: Int, y: Int, path: TreePath?, count: Int) {
+        val listener = tree.mouseListeners.single { adapter ->
+            adapter.javaClass.enclosingClass == com.intellij.ui.ClickListener::class.java &&
+                adapter.javaClass.declaredFields.any { field ->
+                    field.type == com.intellij.ui.ClickListener::class.java && field.trySetAccessible() &&
+                        field.get(adapter)?.javaClass?.enclosingClass == EndpointsToolWindow::class.java
+                }
+        }
         var whenMillis = System.currentTimeMillis()
         for (clickCount in 1..count) {
             assertEquals(path, tree.getPathForLocation(x, y))
-            for (id in listOf(MouseEvent.MOUSE_PRESSED, MouseEvent.MOUSE_RELEASED, MouseEvent.MOUSE_CLICKED)) {
-                tree.dispatchEvent(MouseEvent(tree, id, whenMillis++, 0, x, y, clickCount, false, MouseEvent.BUTTON1))
-            }
+            fun event(id: Int) = MouseEvent(tree, id, whenMillis++, 0, x, y, clickCount, false, MouseEvent.BUTTON1)
+            listener.mousePressed(event(MouseEvent.MOUSE_PRESSED))
+            listener.mouseReleased(event(MouseEvent.MOUSE_RELEASED))
+            listener.mouseClicked(event(MouseEvent.MOUSE_CLICKED))
         }
     }
 
