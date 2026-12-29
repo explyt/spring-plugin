@@ -100,6 +100,7 @@ class EndpointDetailsPanelTest : ExplytJavaLightTestCase() {
         )
 
         setDetails(window, false)
+        assertTrue("Hiding details must dispose the old panel", Disposer.isDisposed(details))
         assertTreeOnly(window, tree)
         tree.selectionPath = endpointPath(tree, "/pong")
         assertEquals(endpointPath(tree, "/pong"), tree.selectionPath)
@@ -110,8 +111,32 @@ class EndpointDetailsPanelTest : ExplytJavaLightTestCase() {
 
         setDetails(window, true)
         val reopened = visibleDetails(window).single()
+        assertNotSame(details, reopened)
         reopened.selectedIndex = 0
         awaitContract(window, "/pong")
+    }
+
+    fun testRefreshRestoresTheSelectedEndpointWhileDetailsAreHidden() = withWindow { window, tree ->
+        tree.selectionPath = endpointPath(tree, "/pong")
+        assertTreeOnly(window, tree)
+        val oldModel = tree.model
+        val refresh = descendants(window).filterIsInstance<ActionButton>()
+            .single { it.presentation.text == "Refresh" }.action
+        val context = SimpleDataContext.builder().add(CommonDataKeys.PROJECT, project).build()
+        val event = AnActionEvent.createFromAnAction(refresh, null, "Endpoints", context)
+        ActionUtil.performActionDumbAwareWithCallbacks(refresh, event)
+        PlatformTestUtil.waitWithEventsDispatching(
+            "Refresh must replace the tree model and restore the /pong selection",
+            { tree.model !== oldModel && paths(tree, "/pong").singleOrNull()?.let { it == tree.selectionPath } == true },
+            20
+        )
+        assertTreeOnly(window, tree)
+        setDetails(window, true)
+        try {
+            awaitContract(window, "/pong")
+        } finally {
+            setDetails(window, false)
+        }
     }
 
     fun testToolbarChoiceSurvivesWindowReconstruction() {
@@ -133,7 +158,21 @@ class EndpointDetailsPanelTest : ExplytJavaLightTestCase() {
         assertEquals(endpointPath(tree, "/ping"), tree.selectionPath)
         assertTreeOnly(window, tree)
         try {
-            click(tree, endpointPath(tree, "/pong"), 2)
+            val pong = endpointPath(tree, "/pong")
+            val bounds = checkNotNull(tree.getPathBounds(pong))
+            val x = bounds.x + bounds.width + 10
+            val y = bounds.y + bounds.height / 2
+            assertTrue("The blank point must be inside the tree", tree.contains(x, y))
+            assertEquals(pong, tree.getClosestPathForLocation(x, y))
+            var whenMillis = System.currentTimeMillis()
+            for (count in 1..2) {
+                assertNull(tree.getPathForLocation(x, y))
+                for (id in listOf(MouseEvent.MOUSE_PRESSED, MouseEvent.MOUSE_RELEASED, MouseEvent.MOUSE_CLICKED)) {
+                    tree.dispatchEvent(MouseEvent(tree, id, whenMillis++, 0, x, y, count, false, MouseEvent.BUTTON1))
+                }
+            }
+            assertTreeOnly(window, tree)
+            click(tree, pong, 2)
             awaitContract(window, "/pong")
         } finally {
             if (visibleDetails(window).isNotEmpty()) setDetails(window, false)
