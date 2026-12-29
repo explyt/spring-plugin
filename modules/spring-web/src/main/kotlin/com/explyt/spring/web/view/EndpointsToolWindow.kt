@@ -19,6 +19,7 @@ import com.explyt.spring.web.view.nodes.HttpMethodNode
 import com.explyt.spring.web.view.nodes.RootEndpointNode
 
 import com.intellij.icons.AllIcons
+import com.intellij.ide.util.PropertiesComponent
 import com.intellij.ide.util.treeView.AbstractTreeStructure
 import com.intellij.openapi.Disposable
 import com.intellij.openapi.actionSystem.*
@@ -28,6 +29,7 @@ import com.intellij.openapi.application.ModalityState
 import com.intellij.openapi.application.ReadAction
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.ui.SimpleToolWindowPanel
+import com.intellij.openapi.util.Disposer
 import com.intellij.psi.PsiElement
 import com.intellij.psi.SmartPsiElementPointer
 import com.intellij.ui.DoubleClickListener
@@ -72,7 +74,9 @@ class EndpointsToolWindow(private val project: Project) :
 
     //private val treeModel: StructureTreeModel<AbstractTreeStructure>
     private val endpointTree: Tree
-    private val detailsPanel = EndpointDetailsPanel(project, this)
+    private val splitter = OnePixelSplitter(false, DETAILS_PROPORTION_KEY, 0.6f)
+    private val detailsPanel: EndpointDetailsPanel? get() = splitter.secondComponent as? EndpointDetailsPanel
+    private val detailsPresentation = Presentation()
 
     @Volatile
     private var endpoints: SoftReference<List<EndpointElementViewData>>? = null
@@ -94,12 +98,12 @@ class EndpointsToolWindow(private val project: Project) :
         endpointTree.setRootVisible(false)
         treeModel.invalidateAsync()
 
-        val scrollPane = JBScrollPane(endpointTree)
-        borderPanel.add(OnePixelSplitter(false, DETAILS_PROPORTION_KEY, 0.6f).apply {
-            firstComponent = scrollPane
-            secondComponent = detailsPanel
-        })
-        endpointTree.addTreeSelectionListener { detailsPanel.show(selectedEndpoint()) }
+        splitter.firstComponent = JBScrollPane(endpointTree)
+        borderPanel.add(splitter)
+        if (PropertiesComponent.getInstance(project).getBoolean(DETAILS_VISIBLE_KEY)) {
+            splitter.secondComponent = EndpointDetailsPanel(project, this)
+        }
+        endpointTree.addTreeSelectionListener { detailsPanel?.show(selectedEndpoint()) }
 
         setContent(borderPanel)
         val toolBarPanel = JPanel(BorderLayout())
@@ -108,6 +112,7 @@ class EndpointsToolWindow(private val project: Project) :
         filterPanel.add(createRefreshButton())
         filterPanel.add(createExpandsAll())
         filterPanel.add(createCollapseAll())
+        filterPanel.add(createDetailsToggle())
         searchTextField = SearchTextField()
         searchTextField.text = ""
         searchTextField.textEditor.emptyText.text = "Search"
@@ -128,20 +133,53 @@ class EndpointsToolWindow(private val project: Project) :
     }
 
     private fun addClickListeners() {
-        addKeyListener(object : KeyAdapter() {
+        endpointTree.addKeyListener(object : KeyAdapter() {
             override fun keyPressed(e: KeyEvent) {
                 if (e.keyCode != KeyEvent.VK_ENTER) return
-                if (endpointTree.selectionCount == 0) return
-                endpointTree.selectionPath?.let { navigation(it) }
+                endpointTree.selectionPath?.let(::openEndpoint)
             }
         })
         object : DoubleClickListener() {
             override fun onDoubleClick(event: MouseEvent): Boolean {
-                val closestPathForLocation = endpointTree.getClosestPathForLocation(event.x, event.y)
-                navigation(closestPathForLocation)
+                endpointTree.getPathForLocation(event.x, event.y)?.let(::openEndpoint)
                 return false
             }
         }.installOn(endpointTree)
+    }
+
+    private fun openEndpoint(path: TreePath) {
+        if (TreeUtil.getLastUserObject(path) is HttpMethodNode) {
+            endpointTree.selectionPath = path
+            setDetailsVisible(true)
+        }
+        navigation(path)
+    }
+
+    private fun setDetailsVisible(visible: Boolean) {
+        val panel = detailsPanel
+        if (visible == (panel != null)) return
+        if (panel == null) {
+            splitter.secondComponent = EndpointDetailsPanel(project, this).apply { show(selectedEndpoint()) }
+        } else {
+            splitter.secondComponent = null
+            Disposer.dispose(panel)
+        }
+        PropertiesComponent.getInstance(project).setValue(DETAILS_VISIBLE_KEY, visible, false)
+        Toggleable.setSelected(detailsPresentation, visible)
+        StatisticService.getInstance().addActionUsage(ENDPOINTS_TOOLWINDOW_DETAILS_TOGGLE)
+    }
+
+    private fun createDetailsToggle(): JComponent {
+        val action = object : ToggleAction(
+            SpringWebBundle.message("explyt.web.endpoints.details.show"), null, AllIcons.Actions.Preview
+        ) {
+            override fun getActionUpdateThread() = ActionUpdateThread.EDT
+            override fun isSelected(e: AnActionEvent) = detailsPanel != null
+            override fun setSelected(e: AnActionEvent, state: Boolean) = setDetailsVisible(state)
+        }
+        detailsPresentation.copyFrom(action.templatePresentation)
+        Toggleable.setSelected(detailsPresentation, detailsPanel != null)
+        return ActionButton(action, detailsPresentation, "Endpoints", ActionToolbar.DEFAULT_MINIMUM_BUTTON_SIZE)
     }
 
     private fun selectedEndpoint(): EndpointElementViewData? =
@@ -333,7 +371,7 @@ class EndpointsToolWindow(private val project: Project) :
         ReadAction.nonBlocking(Callable { getViewData() })
             .inSmartMode(project)
             .finishOnUiThread(ModalityState.current()) {
-                val shownEndpoint = detailsPanel.shownRow?.key
+                val shownEndpoint = selectedEndpoint()?.key
                 endpointTree.emptyText.text = "Nothing to show"
                 val endpointTreeStructure = EndpointTreeStructure(RootEndpointNode(it))
                 val treeModel = StructureTreeModel<AbstractTreeStructure>(endpointTreeStructure, this)
@@ -373,6 +411,7 @@ class EndpointsToolWindow(private val project: Project) :
     }
 }
 
+private const val DETAILS_VISIBLE_KEY = "explyt.endpoints.details.visible"
 private const val DETAILS_PROPORTION_KEY = "explyt.endpoints.details.proportion"
 
 data class EndpointElementViewData(
